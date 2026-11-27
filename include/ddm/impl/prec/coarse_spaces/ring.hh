@@ -201,7 +201,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
   basis->unpack_rows(*ring_vectors, ring.indices(), 0);
   if (extension == "from_boundary") {
     // project() only reads the values on the outermost layer, which is part of the ring
-    const auto subdomain_space = detail::subdomain_harmonic_space<T>(*ovlp, A_ovlp, std::move(subdomain_dirichlet), std::move(A_dir));
+    const auto subdomain_space = detail::subdomain_harmonic_space<T>(ovlp->layer, ovlp->layers, A_ovlp, std::move(subdomain_dirichlet), std::move(A_dir));
     detail::project_rows(subdomain_space, Region::whole_subdomain(*ovlp), *basis);
   }
   else detail::extend_from_ring(config, ring_layer, A_ovlp->local(), subdomain_dirichlet, *basis);
