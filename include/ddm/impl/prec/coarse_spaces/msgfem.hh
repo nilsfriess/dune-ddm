@@ -72,7 +72,7 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
   lhs->zero_rows_and_cols(dirichlet, T{1});
   rhs->zero_rows_and_cols(dirichlet, T{0});
 
-  auto harmonic_space = detail::subdomain_harmonic_space<T>(*ovlp, A_ovlp, std::move(dirichlet), A_dir);
+  auto harmonic_space = detail::subdomain_harmonic_space<T>(ovlp->layer, ovlp->layers, A_ovlp, std::move(dirichlet), A_dir);
 
   std::shared_ptr<MultiVec<T>> basis;
   if (inner_product == "subdomain") basis = solve_harmonic_gevp<T>(config, lhs, rhs, harmonic_space);
