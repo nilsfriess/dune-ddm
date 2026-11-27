@@ -69,15 +69,18 @@ public:
     }
     const auto fine_solver = needs_fine_solver ? schwarz_.get_subdomain_solvers()[0] : nullptr;
 
+    // What the coarse spaces need from the fine level, the subdomain solvers only if the coarse space uses them
+    FineLevel<T> fine{.overlap = schwarz_.get_overlap(),
+                      .subdomains = schwarz_.get_subdomains(),
+                      .pous = schwarz_.get_pous(),
+                      .A_full = schwarz_.get_full_overlapping_mat(),
+                      .A_subs = schwarz_.get_overlapping_mats(),
+                      .solvers = {}};
+    if (needs_fine_solver) fine.solvers = schwarz_.get_subdomain_solvers();
+
     logger.startEvent(logger.registerOrGetEvent("Two-level Schwarz", "coarse space"));
-    if (coarse_space_type == "nicolaides") {
-      const auto pous = schwarz_.get_pous();
-      coarse_space_ = nicolaides_coarse_space<T>(schwarz_.get_overlap(), schwarz_.get_subdomains(), pous, *this->mat(), *schwarz_.get_full_overlapping_mat());
-    }
-    else if (coarse_space_type == "geneo") {
-      const auto pous = schwarz_.get_pous();
-      coarse_space_ = geneo_coarse_space<T>(config.sub("coarse_space"), schwarz_.get_overlap(), schwarz_.get_subdomains(), pous, this->mat(), *schwarz_.get_full_overlapping_mat());
-    }
+    if (coarse_space_type == "nicolaides") coarse_space_ = nicolaides_coarse_space<T>(fine, *this->mat());
+    else if (coarse_space_type == "geneo") coarse_space_ = geneo_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
     else if (coarse_space_type == "msgfem")
       coarse_space_ = msgfem_coarse_space<T>(config.sub("coarse_space"), schwarz_.get_overlap(), *schwarz_.get_pous()[0], this->mat(), schwarz_.get_overlapping_mats()[0], fine_solver);
     else if (coarse_space_type == "geneo_ring" || coarse_space_type == "msgfem_ring")
