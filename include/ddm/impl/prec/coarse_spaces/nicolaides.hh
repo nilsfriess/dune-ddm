@@ -21,18 +21,16 @@ namespace ddm {
  *  was called for).
  *
  *  Every local subdomain j (see partition_matrix_with_overlap()) contributes the vectors D_j R_j v, with its partition
- *  of unity D_j = pous[j]. They are block j of the coarse space (see CoarseSpace). A_ovlp is the matrix on the
- *  overlapping index set of the rank.
+ *  of unity D_j = fine.pous[j]. They are block j of the coarse space (see CoarseSpace).
  *
  *  Collective.
  */
 template <class T>
-std::shared_ptr<CoarseSpace<T>> nicolaides_coarse_space(std::shared_ptr<const Overlap> ovlp,
-                                                        std::span<const LocalSubdomain> subdomains,
-                                                        std::span<const std::shared_ptr<const Vec<T>>> pous,
-                                                        const Mat<T>& A,
-                                                        const LocalMat<T>& A_ovlp)
+std::shared_ptr<CoarseSpace<T>> nicolaides_coarse_space(const FineLevel<T>& fine, const Mat<T>& A)
 {
+  const auto& subdomains = fine.subdomains;
+  const auto& pous = fine.pous;
+  const auto& A_ovlp = *fine.A_full;
   DDM_CHECK(subdomains.size() == pous.size(), "nicolaides_coarse_space: {} local subdomains, but {} partitions of unity", subdomains.size(), pous.size());
 
   // The vectors v on the overlapping index set of the rank: the near kernel vectors, or the constant vector. They are
@@ -43,14 +41,14 @@ std::shared_ptr<CoarseSpace<T>> nicolaides_coarse_space(std::shared_ptr<const Ov
       auto& v = vectors.emplace_back(A_ovlp.create_domain_vector());
       v.zero();
       v.copy_n_from(kernel, kernel.size());
-      ovlp->comm->broadcast(v);
+      fine.overlap->comm->broadcast(v);
     }
   }
   else {
     auto& v = vectors.emplace_back(A_ovlp.create_domain_vector());
     v = T{1};
   }
-  const auto dirichlet = detail::overlapping_dirichlet_dofs(A, A_ovlp, *ovlp);
+  const auto dirichlet = detail::overlapping_dirichlet_dofs(A, A_ovlp, *fine.overlap);
   for (auto& v : vectors) {
     auto view = v.host_view(read_write);
     for (auto i : dirichlet) view[i] = T{0};
@@ -68,6 +66,6 @@ std::shared_ptr<CoarseSpace<T>> nicolaides_coarse_space(std::shared_ptr<const Ov
     return basis_j;
   });
 
-  return std::make_shared<CoarseSpace<T>>(std::move(ovlp), std::move(blocks));
+  return std::make_shared<CoarseSpace<T>>(fine.overlap, std::move(blocks));
 }
 } // namespace ddm

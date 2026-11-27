@@ -330,6 +330,12 @@ Vec<double> vertex_vector(const Laplacian& L, F&& f)
   return v;
 }
 
+// What the coarse spaces need from prec, as in TwoLevelSchwarzPrec (without the subdomain solvers)
+FineLevel<double> fine_level(const SchwarzPrec<double>& prec)
+{
+  return {.overlap = prec.get_overlap(), .subdomains = prec.get_subdomains(), .pous = prec.get_pous(), .A_full = prec.get_full_overlapping_mat(), .A_subs = prec.get_overlapping_mats(), .solvers = {}};
+}
+
 // The coarse correction Q = R0^T A0^{-1} R0 for the coarse space cs, set up as in TwoLevelSchwarzPrec. Collective
 std::unique_ptr<CoarseCorrection<double>> coarse_correction(const SchwarzPrec<double>& prec, std::shared_ptr<const CoarseSpace<double>> cs)
 {
@@ -370,14 +376,14 @@ TestSuite test_coarse_correction(const SchwarzPrec<double>& prec, const Laplacia
   TestSuite t(std::format("coarse correction, {}, overlap {}, {} local subdomains", type, overlap, local_subdomains));
   const auto& A = *L.A;
   const auto& comm = *A.communication();
-  const auto pous = prec.get_pous();
+  const auto fine = fine_level(prec);
 
   std::shared_ptr<const CoarseSpace<double>> cs;
-  if (type == "nicolaides") cs = nicolaides_coarse_space<double>(prec.get_overlap(), prec.get_subdomains(), pous, A, *prec.get_full_overlapping_mat());
+  if (type == "nicolaides") cs = nicolaides_coarse_space<double>(fine, A);
   else {
     Dune::ParameterTree config;
     config["eigensolver.nev"] = "3";
-    cs = geneo_coarse_space<double>(config, prec.get_overlap(), prec.get_subdomains(), pous, L.A, *prec.get_full_overlapping_mat());
+    cs = geneo_coarse_space<double>(config, fine, L.A);
   }
   const auto Q = coarse_correction(prec, cs);
 

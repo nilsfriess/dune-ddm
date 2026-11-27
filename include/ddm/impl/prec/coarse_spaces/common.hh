@@ -9,6 +9,7 @@
 #include "ddm/multivec/multivec.hh"
 #include "ddm/overlap.hh"
 #include "ddm/region.hh"
+#include "ddm/solver/solver.hh"
 #include "ddm/vec/vec.hh"
 
 #include <algorithm>
@@ -16,6 +17,21 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+namespace ddm {
+/** What the coarse spaces need from the fine level, i.e. from the one-level Schwarz preconditioner (see SchwarzPrec).
+ *  Entry j of the vectors belongs to local subdomain j (see partition_matrix_with_overlap()).
+ */
+template <class T>
+struct FineLevel {
+  std::shared_ptr<const Overlap> overlap;            ///< the overlapping index set of the rank
+  std::span<const LocalSubdomain> subdomains;        ///< the local subdomains, owned by the SchwarzPrec
+  std::vector<std::shared_ptr<const Vec<T>>> pous;   ///< the partitions of unity on the local subdomains
+  std::shared_ptr<const LocalMat<T>> A_full;         ///< the matrix on the overlapping index set of the rank
+  std::vector<std::shared_ptr<const Mat<T>>> A_subs; ///< the matrices of the local subdomains. With eliminate_boundary, they have identity rows on their outermost layer
+  std::vector<std::shared_ptr<Solver<T>>> solvers;   ///< the solvers for A_subs, empty if the coarse space does not need them
+};
+} // namespace ddm
 
 namespace ddm::detail {
 
