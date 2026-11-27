@@ -39,8 +39,8 @@ namespace ddm {
  *  Config:
  *  - variant:            additive | restricted (default additive)
  *  - overlap:            number of layers added to the index set of the matrix (default 1, restricted needs at least 1)
- *  - local_subdomains:   number of subdomains per MPI rank (default 1), see partition_matrix_with_overlap(). Only 1 is
- *                        supported by TwoLevelSchwarzPrec
+ *  - local_subdomains:   number of subdomains per MPI rank (default 1), see partition_matrix_with_overlap(). In
+ *                        TwoLevelSchwarzPrec, more than 1 only works with the nicolaides and geneo coarse spaces
  *  - eliminate_boundary: eliminate the outermost layer, see above (default true, only used with overlap >= 1)
  *  - pou:                config of the partition of unity (see partition_of_unity()), only used with overlap >= 1
  *  - subdomain_mat:      config of the subdomain matrix A_i (see create_local_mat_like(), default: the type of A's local
