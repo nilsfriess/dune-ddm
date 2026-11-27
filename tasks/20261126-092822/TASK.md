@@ -16,3 +16,11 @@ Second half of the 2026-11-24 design, after 20261126-092819.
   without the element-block exchange.
 
 Needed for 20261126-092823 (one rank per GPU); helps 20261126-092826 (coarse levels on fewer ranks).
+
+Status 2026-11-27:
+- Done: the Neumann matrices as described above (`NeumannAssembler`: one exchange, then `matrix(config, region)` for any
+  region). Nicolaides and GenEO compute one basis per local subdomain. The coarse space stores it as one block per
+  local subdomain (`CoarseSpace`), and the coarse matrix and the coarse correction work block by block. The coarse dofs
+  are still numbered per rank, with the blocks of a rank one after the other; that turned out to be enough.
+- Left: MS-GFEM and the ring coarse spaces (`msgfem`, `geneo_ring`, `msgfem_ring`). TwoLevelSchwarzPrec asserts one
+  local subdomain for them.

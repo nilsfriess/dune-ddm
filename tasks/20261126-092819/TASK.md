@@ -1,6 +1,6 @@
 # Several subdomains per rank in the one-level Schwarz preconditioner
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 95
 - TAGS: roadmap,schwarz
 
