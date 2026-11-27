@@ -6,7 +6,9 @@
 #include "ddm/communication.hh"
 #include "ddm/communication_nodes.hh"
 #include "ddm/impl/prec/coarse_spaces/geneo.hh"
+#include "ddm/impl/prec/coarse_spaces/msgfem.hh"
 #include "ddm/impl/prec/coarse_spaces/nicolaides.hh"
+#include "ddm/impl/prec/coarse_spaces/ring.hh"
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/impl/prec/schwarz.hh"
 #include "ddm/index.hh"
@@ -27,6 +29,7 @@
 #include <mpi.h>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -330,22 +333,68 @@ Vec<double> vertex_vector(const Laplacian& L, F&& f)
   return v;
 }
 
-// What the coarse spaces need from prec, as in TwoLevelSchwarzPrec (without the subdomain solvers)
-FineLevel<double> fine_level(const SchwarzPrec<double>& prec)
+// What the coarse spaces need from prec, as in TwoLevelSchwarzPrec. The subdomain solvers are always set up, which is
+// cheap for the small test problems
+FineLevel<double> fine_level(SchwarzPrec<double>& prec)
 {
-  return {.overlap = prec.get_overlap(), .subdomains = prec.get_subdomains(), .pous = prec.get_pous(), .A_full = prec.get_full_overlapping_mat(), .A_subs = prec.get_overlapping_mats(), .solvers = {}};
+  return {.overlap = prec.get_overlap(),
+          .subdomains = prec.get_subdomains(),
+          .pous = prec.get_pous(),
+          .A_full = prec.get_full_overlapping_mat(),
+          .A_subs = prec.get_overlapping_mats(),
+          .solvers = prec.get_subdomain_solvers()};
+}
+
+// A coarse space of the tests: the coarse_space_type of TwoLevelSchwarzPrec and its config, in addition to
+// eigensolver.nev = 3
+struct CoarseSpaceCase {
+  std::string name;
+  std::string type;
+  std::vector<std::pair<std::string, std::string>> config;
+
+  // True for the coarse spaces whose basis vectors are A-harmonic inside of their subdomain, see test_harmonic()
+  bool harmonic() const
+  {
+    return type != "nicolaides" && type != "geneo";
+  }
+};
+
+const std::vector<CoarseSpaceCase> coarse_space_cases{
+    {"nicolaides", "nicolaides", {}},
+    {"geneo", "geneo", {}},
+    {"msgfem saddle_point", "msgfem", {{"method", "saddle_point"}}},
+    {"msgfem projected", "msgfem", {{"method", "projected"}}},
+    {"msgfem two_sided", "msgfem", {{"method", "two_sided"}}},
+    {"msgfem two_sided, ring inner product", "msgfem", {{"method", "two_sided"}, {"inner_product", "ring"}}},
+    {"geneo_ring from_ring", "geneo_ring", {{"extension", "from_ring"}}},
+    {"geneo_ring from_boundary", "geneo_ring", {{"extension", "from_boundary"}}},
+    {"msgfem_ring from_ring", "msgfem_ring", {{"method", "saddle_point"}, {"extension", "from_ring"}}},
+    {"msgfem_ring from_boundary", "msgfem_ring", {{"method", "saddle_point"}, {"extension", "from_boundary"}}},
+};
+
+// The coarse space of c for the fine level fine of the matrix A, built as in TwoLevelSchwarzPrec. Collective
+std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpaceCase& c, const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A)
+{
+  Dune::ParameterTree config;
+  config["eigensolver.nev"] = "3";
+  for (const auto& [key, value] : c.config) config[key] = value;
+
+  if (c.type == "nicolaides") return nicolaides_coarse_space<double>(fine, *A);
+  if (c.type == "geneo") return geneo_coarse_space<double>(config, fine, A);
+  if (c.type == "msgfem") return msgfem_coarse_space<double>(config, fine.overlap, *fine.pous[0], A, fine.A_subs[0], fine.solvers[0]);
+  return ring_coarse_space<double>(config, fine.overlap, *fine.pous[0], A, fine.A_subs[0], fine.solvers[0], c.type == "msgfem_ring");
 }
 
 // The coarse correction Q = R0^T A0^{-1} R0 for the coarse space cs, set up as in TwoLevelSchwarzPrec. Collective
-std::unique_ptr<CoarseCorrection<double>> coarse_correction(const SchwarzPrec<double>& prec, std::shared_ptr<const CoarseSpace<double>> cs)
+std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A, std::shared_ptr<const CoarseSpace<double>> cs)
 {
   // The matrix of every block: the matrix on the whole overlapping index set for a single block that covers all
   // indices, otherwise the matrix of the block's local subdomain
   std::vector<const LocalMat<double>*> A_blocks;
-  if (cs->blocks.size() == 1 && cs->blocks[0].covers_all()) A_blocks.push_back(prec.get_full_overlapping_mat().get());
+  if (cs->blocks.size() == 1 && cs->blocks[0].covers_all()) A_blocks.push_back(fine.A_full.get());
   else
-    for (const auto& A_sub : prec.get_overlapping_mats()) A_blocks.push_back(&A_sub->local());
-  return std::make_unique<CoarseCorrection<double>>(Dune::ParameterTree{}, prec.mat(), A_blocks, std::move(cs));
+    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
+  return std::make_unique<CoarseCorrection<double>>(Dune::ParameterTree{}, std::move(A), A_blocks, std::move(cs));
 }
 
 // The basis vectors of cs (which has several blocks) in a single block that covers the whole overlapping index set
@@ -362,30 +411,21 @@ std::shared_ptr<const CoarseSpace<double>> single_block(const CoarseSpace<double
   return std::make_shared<const CoarseSpace<double>>(cs.overlap, std::move(V));
 }
 
-/* Checks the coarse correction Q = R0^T A0^{-1} R0 of a Nicolaides or GenEO coarse space for the local subdomains of
- * prec. If A0 = R0 A R0^T, then P = Q A is the A-orthogonal projection onto the coarse space. For x and y that are zero
- * at the Dirichlet vertices (A is symmetric on these vectors):
+/* Checks the coarse correction Q = R0^T A0^{-1} R0 of the coarse space cs of case c. If A0 = R0 A R0^T, then P = Q A is
+ * the A-orthogonal projection onto the coarse space. For x and y that are zero at the Dirichlet vertices (A is symmetric
+ * on these vectors):
  * - P (P x) = P x
  * - (P x, A y) = (x, A P y)
  * - Nicolaides: P u0 = u0 for u0 = 1 (0 at the Dirichlet vertices), because u0 is in the coarse space: it is the sum of
  *   all basis vectors, since the partitions of unity add up to 1
  * - with several local subdomains: Q is the same if all basis vectors are put in a single block that covers all indices
  */
-TestSuite test_coarse_correction(const SchwarzPrec<double>& prec, const Laplacian& L, const std::string& type, int overlap, int local_subdomains)
+TestSuite test_coarse_correction(const FineLevel<double>& fine, const Laplacian& L, const CoarseSpaceCase& c, std::shared_ptr<const CoarseSpace<double>> cs, int overlap, int local_subdomains)
 {
-  TestSuite t(std::format("coarse correction, {}, overlap {}, {} local subdomains", type, overlap, local_subdomains));
+  TestSuite t(std::format("coarse correction, {}, overlap {}, {} local subdomains", c.name, overlap, local_subdomains));
   const auto& A = *L.A;
   const auto& comm = *A.communication();
-  const auto fine = fine_level(prec);
-
-  std::shared_ptr<const CoarseSpace<double>> cs;
-  if (type == "nicolaides") cs = nicolaides_coarse_space<double>(fine, A);
-  else {
-    Dune::ParameterTree config;
-    config["eigensolver.nev"] = "3";
-    cs = geneo_coarse_space<double>(config, fine, L.A);
-  }
-  const auto Q = coarse_correction(prec, cs);
+  const auto Q = coarse_correction(fine, L.A, cs);
 
   const auto A_times = [&](const Vec<double>& v) {
     auto w = A.create_range_vector();
@@ -414,13 +454,13 @@ TestSuite test_coarse_correction(const SchwarzPrec<double>& prec, const Laplacia
   t.check(norm_of_difference(P(Px), Px) <= 1e-10 * comm.norm(Px), std::format("rank {}: P (P x) != P x", mpi_rank()));
   t.check(std::abs(dot(Px, Ay) - dot(x, A_times(P(y)))) <= 1e-10 * comm.norm(Px) * comm.norm(Ay), std::format("rank {}: (P x, A y) != (x, A P y)", mpi_rank()));
 
-  if (type == "nicolaides") {
+  if (c.type == "nicolaides") {
     const auto u0 = vertex_vector(L, [](std::int64_t) { return 1.0; });
     t.check(norm_of_difference(P(u0), u0) <= 1e-10 * comm.norm(u0), std::format("rank {}: P u0 != u0", mpi_rank()));
   }
 
   if (local_subdomains > 1) {
-    const auto Q_single = coarse_correction(prec, single_block(*cs));
+    const auto Q_single = coarse_correction(fine, L.A, single_block(*cs));
     const auto r = A_times(x);
     auto z = A.create_domain_vector();
     auto z_single = A.create_domain_vector();
@@ -428,6 +468,47 @@ TestSuite test_coarse_correction(const SchwarzPrec<double>& prec, const Laplacia
     Q_single->apply(z_single, r);
     t.check(norm_of_difference(z, z_single) <= 1e-10 * comm.norm(z), std::format("rank {}: Q differs from Q with a single block", mpi_rank()));
   }
+  return t;
+}
+/* Checks that the basis vectors of an MS-GFEM or ring coarse space are A-harmonic inside of their local subdomain. A
+ * basis vector of block j is w = D_j v, with v harmonic at the rows of local subdomain j that are not Dirichlet rows:
+ * (A_j v)_i = 0. At the rows i where D_j is 1 at i and at all its neighbours, w = v on the whole row, so (A_j w)_i = 0
+ * as well. For the ring coarse spaces with extension from_ring, v is only harmonic further inside of the subdomain, but
+ * that includes all these rows.
+ */
+TestSuite test_harmonic(const FineLevel<double>& fine, const Mat<double>& A, const CoarseSpaceCase& c, const CoarseSpace<double>& cs, int overlap, int local_subdomains)
+{
+  TestSuite t(std::format("harmonic basis, {}, overlap {}, {} local subdomains", c.name, overlap, local_subdomains));
+  const auto dirichlet = detail::overlapping_dirichlet_dofs(A, *fine.A_full, *fine.overlap);
+
+  double max_error = 0;  // max |(A_j w)_i| / max |w| over the checked rows i and all basis vectors w
+  long long checked = 0; // the number of checked rows
+  for (std::size_t j = 0; j < cs.blocks.size(); ++j) {
+    const auto& A_j = fine.A_subs[j]->local();
+    const auto& W = *cs.blocks[j].vectors;
+    auto AW = A_j.create_range_multivector(W.cols());
+    A_j.spmm(W, *AW);
+
+    std::vector<bool> is_dirichlet(A_j.rows(), false);
+    for (auto k : fine.subdomains[j].region.region_indices(dirichlet)) is_dirichlet[k] = true;
+    const auto pou = fine.pous[j]->host_view(ddm::read);
+    const auto w = W.host_view(ddm::read);
+    const auto aw = std::as_const(*AW).host_view(ddm::read);
+    for (Index col = 0; col < W.cols(); ++col) {
+      double w_max = 0;
+      for (Index i = 0; i < W.rows(); ++i) w_max = std::max(w_max, std::abs(w(i, col)));
+      if (w_max == 0) continue;
+      for (Index i = 0; i < A_j.rows(); ++i) {
+        if (is_dirichlet[i] || pou[i] != 1 || std::ranges::any_of(A_j.pattern().row(i), [&](auto k) { return pou[k] != 1; })) continue;
+        if (col == 0) ++checked;
+        max_error = std::max(max_error, std::abs(aw(i, col)) / w_max);
+      }
+    }
+  }
+
+  MPI_Allreduce(MPI_IN_PLACE, &checked, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+  t.check(checked > 0, std::format("rank {}: no rows to check", mpi_rank()));
+  t.check(max_error < 1e-10, std::format("rank {}: (A_j w)_i is off by up to {} (relative to max |w|)", mpi_rank(), max_error));
   return t;
 }
 } // namespace
@@ -438,6 +519,8 @@ int main(int argc, char** argv)
   TestSuite t;
   t.subTest(test_laplacian());
 
+  int size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
   const auto L = laplacian(16);
   for (int overlap : {1, 2})
     for (int local_subdomains : {1, 3}) {
@@ -445,7 +528,18 @@ int main(int argc, char** argv)
       t.subTest(test_partition(*prec, overlap, local_subdomains));
       t.subTest(test_pou(*prec, overlap, local_subdomains));
       t.subTest(test_neumann(*prec, L.A, L.n, overlap, local_subdomains));
-      for (const std::string type : {"nicolaides", "geneo"}) t.subTest(test_coarse_correction(*prec, L, type, overlap, local_subdomains));
+
+      const auto fine = fine_level(*prec);
+      for (const auto& c : coarse_space_cases) {
+        // TODO: MS-GFEM and the ring coarse spaces do not support several local subdomains yet
+        if (c.harmonic() && local_subdomains > 1) continue;
+        // One rank with one local subdomain has no overlap, so there is no boundary for the harmonic functions
+        if (c.harmonic() && size == 1 && local_subdomains == 1) continue;
+
+        const auto cs = coarse_space(c, fine, L.A);
+        t.subTest(test_coarse_correction(fine, L, c, cs, overlap, local_subdomains));
+        if (c.harmonic()) t.subTest(test_harmonic(fine, *L.A, c, *cs, overlap, local_subdomains));
+      }
     }
   return t.exit();
 }
