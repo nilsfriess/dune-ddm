@@ -28,7 +28,8 @@ namespace ddm {
  *  Config:
  *  - coarse_mode:       additive | deflated (default additive)
  *  - coarse_space_type: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides). With several local
- *                       subdomains per rank (fine.local_subdomains), only nicolaides and geneo are supported so far
+ *                       subdomains per rank (fine.local_subdomains), only nicolaides, geneo and msgfem (without
+ *                       coarse_space.inner_product ring) are supported so far
  *  - overlap:           overlap of the fine level, takes precedence over fine.overlap
  *  - pou:               partition of unity of both levels, takes precedence over fine.pou
  *  - fine:              config of the fine level (see SchwarzPrec)
@@ -60,8 +61,10 @@ public:
     logger.phase_barrier(comm);
 
     const auto coarse_space_type = config.get("coarse_space_type", "nicolaides");
-    DDM_ASSERT(schwarz_.get_local_subdomains() == 1 || coarse_space_type == "nicolaides" || coarse_space_type == "geneo",
-               "two-level schwarz: several local subdomains per rank ({}) are only supported with the nicolaides and geneo coarse spaces", schwarz_.get_local_subdomains());
+    const bool ring_inner_product = config.get("coarse_space.inner_product", std::string("subdomain")) == "ring";
+    DDM_ASSERT(schwarz_.get_local_subdomains() == 1 || coarse_space_type == "nicolaides" || coarse_space_type == "geneo" || (coarse_space_type == "msgfem" && !ring_inner_product),
+               "two-level schwarz: several local subdomains per rank ({}) are only supported with the nicolaides, geneo and msgfem (without inner_product ring) coarse spaces",
+               schwarz_.get_local_subdomains());
     const bool needs_fine_solver = schwarz_.eliminates_boundary() && coarse_space_uses_fine_solver(coarse_space_type, config.sub("coarse_space"));
     if (needs_fine_solver) {
       schwarz_.setup_solvers();
@@ -81,8 +84,7 @@ public:
     logger.startEvent(logger.registerOrGetEvent("Two-level Schwarz", "coarse space"));
     if (coarse_space_type == "nicolaides") coarse_space_ = nicolaides_coarse_space<T>(fine, *this->mat());
     else if (coarse_space_type == "geneo") coarse_space_ = geneo_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
-    else if (coarse_space_type == "msgfem")
-      coarse_space_ = msgfem_coarse_space<T>(config.sub("coarse_space"), schwarz_.get_overlap(), *schwarz_.get_pous()[0], this->mat(), schwarz_.get_overlapping_mats()[0], fine_solver);
+    else if (coarse_space_type == "msgfem") coarse_space_ = msgfem_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
     else if (coarse_space_type == "geneo_ring" || coarse_space_type == "msgfem_ring")
       coarse_space_ = ring_coarse_space<T>(config.sub("coarse_space"), schwarz_.get_overlap(), *schwarz_.get_pous()[0], this->mat(), schwarz_.get_overlapping_mats()[0], fine_solver,
                                            coarse_space_type == "msgfem_ring");
