@@ -27,9 +27,7 @@ namespace ddm {
  *
  *  Config:
  *  - coarse_mode:       additive | deflated (default additive)
- *  - coarse_space_type: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides). With several local
- *                       subdomains per rank (fine.local_subdomains), only nicolaides, geneo and msgfem are supported
- *                       so far
+ *  - coarse_space_type: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
  *  - overlap:           overlap of the fine level, takes precedence over fine.overlap
  *  - pou:               partition of unity of both levels, takes precedence over fine.pou
  *  - fine:              config of the fine level (see SchwarzPrec)
@@ -61,15 +59,11 @@ public:
     logger.phase_barrier(comm);
 
     const auto coarse_space_type = config.get("coarse_space_type", "nicolaides");
-    DDM_ASSERT(schwarz_.get_local_subdomains() == 1 || coarse_space_type == "nicolaides" || coarse_space_type == "geneo" || coarse_space_type == "msgfem",
-               "two-level schwarz: several local subdomains per rank ({}) are only supported with the nicolaides, geneo and msgfem coarse spaces", schwarz_.get_local_subdomains());
     const bool needs_fine_solver = schwarz_.eliminates_boundary() && coarse_space_uses_fine_solver(coarse_space_type, config.sub("coarse_space"));
     if (needs_fine_solver) {
       schwarz_.setup_solvers();
       logger.phase_barrier(comm);
     }
-    const auto fine_solver = needs_fine_solver ? schwarz_.get_subdomain_solvers()[0] : nullptr;
-
     // What the coarse spaces need from the fine level, the subdomain solvers only if the coarse space uses them
     FineLevel<T> fine{.overlap = schwarz_.get_overlap(),
                       .subdomains = schwarz_.get_subdomains(),
@@ -84,8 +78,7 @@ public:
     else if (coarse_space_type == "geneo") coarse_space_ = geneo_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
     else if (coarse_space_type == "msgfem") coarse_space_ = msgfem_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
     else if (coarse_space_type == "geneo_ring" || coarse_space_type == "msgfem_ring")
-      coarse_space_ = ring_coarse_space<T>(config.sub("coarse_space"), schwarz_.get_overlap(), *schwarz_.get_pous()[0], this->mat(), schwarz_.get_overlapping_mats()[0], fine_solver,
-                                           coarse_space_type == "msgfem_ring");
+      coarse_space_ = ring_coarse_space<T>(config.sub("coarse_space"), fine, this->mat(), coarse_space_type == "msgfem_ring");
     else DDM_CHECK(false, "TwoLevelSchwarzPrec: unknown coarse space type {}", coarse_space_type);
     logger.endEvent(logger.registerOrGetEvent("Two-level Schwarz", "coarse space"));
     logger.set_stat("Coarse space/basis size", static_cast<double>(coarse_space_->size()));

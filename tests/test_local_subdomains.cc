@@ -382,7 +382,7 @@ std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpaceCase& c
   if (c.type == "nicolaides") return nicolaides_coarse_space<double>(fine, *A);
   if (c.type == "geneo") return geneo_coarse_space<double>(config, fine, A);
   if (c.type == "msgfem") return msgfem_coarse_space<double>(config, fine, A);
-  return ring_coarse_space<double>(config, fine.overlap, *fine.pous[0], A, fine.A_subs[0], fine.solvers[0], c.type == "msgfem_ring");
+  return ring_coarse_space<double>(config, fine, A, c.type == "msgfem_ring");
 }
 
 // The coarse correction Q = R0^T A0^{-1} R0 for the coarse space cs, set up as in TwoLevelSchwarzPrec. Collective
@@ -531,8 +531,6 @@ int main(int argc, char** argv)
 
       const auto fine = fine_level(*prec);
       for (const auto& c : coarse_space_cases) {
-        // TODO: The ring coarse spaces do not support several local subdomains yet
-        if ((c.type == "geneo_ring" || c.type == "msgfem_ring") && local_subdomains > 1) continue;
         // One rank with one local subdomain has no overlap, so there is no boundary for the harmonic functions
         if (c.harmonic() && size == 1 && local_subdomains == 1) continue;
 

@@ -81,7 +81,7 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const int> la
  *  Collective.
  *
  *  The ring is determined by D (see detail::ring_layers()): it consists of the overlap, where D is not 1 (layer 0),
- *  and the next two layers of indices in the graph of A_ovlp, where D is 1 (layers 1 and 2). Layer 2 is the inner
+ *  and the next two layers of indices in the graph of A_sub, where D is 1 (layers 1 and 2). Layer 2 is the inner
  *  boundary of the ring.
  *
  *  On the ring, the eigenproblem is A_neu v = lambda D_R A_neu D_R v. A_neu is the Neumann matrix on the ring, so it
@@ -89,20 +89,21 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const int> la
  *  where it is zero: D_R follows D up to layer 1, where both are 1, and drops to 0 between layers 1 and 2. This is the
  *  cut-off of arXiv:2507.12226: layer 1 is the boundary of the region where D is 1, and it lies inside of the ring.
  *
- *  With harmonic, v is restricted to the functions on the ring that are A_ovlp-harmonic on all indices of the ring
+ *  With harmonic, v is restricted to the functions on the ring that are A_sub-harmonic on all indices of the ring
  *  except the outermost layer and the inner boundary, where they are free, and the Dirichlet dofs, where they are
  *  zero.
  *
- *  A_neu, A_ovlp, the Dirichlet dofs and A_dir are as in msgfem_coarse_space(), A_dir is only needed for the extension
- *  from_boundary.
+ *  A_neu, A_sub, the Dirichlet dofs and the solvers of the fine level are as in msgfem_coarse_space(). The solvers are
+ *  only needed for the extension from_boundary. With local subdomains (see partition_matrix_with_overlap()), every
+ *  local subdomain j has its own ring, and its vectors are block j of the coarse space (see CoarseSpace).
  *
  *  Config:
- *  - extension:        from_boundary | from_ring (default from_boundary). from_boundary: the A_ovlp-harmonic function
- *                      on the overlapping subdomain with the values of v on the outermost layer, using A_dir.
- *                      from_ring: v on layers 0 and 1, and further inside the A_ovlp-harmonic extension of its values
- *                      on layer 1 (as in arXiv:2507.12226)
+ *  - extension:        from_boundary | from_ring (default from_boundary). from_boundary: the A_sub-harmonic function
+ *                      on the overlapping subdomain with the values of v on the outermost layer, using the solver of
+ *                      the fine level. from_ring: v on layers 0 and 1, and further inside the A_sub-harmonic
+ *                      extension of its values on layer 1 (as in arXiv:2507.12226)
  *  - method:           only with harmonic, see solve_harmonic_gevp()
- *  - eigensolver:      config of the eigensolver (see create_eigensolver())
+ *  - eigensolver:      config of the eigensolver (see create_eigensolver()), the same for every local subdomain
  *  - ring_solver:      config of the solver for the ring matrix with identity rows on the boundary of the ring, only
  *                      with harmonic and a method other than saddle_point (see create_subproblem_solver(), default:
  *                      exact solve)
@@ -112,98 +113,108 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const int> la
  *  - extension_prec:   config of the preconditioner of that solver (see create_subproblem_solver())
  */
 template <class T>
-std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& config,
-                                                  std::shared_ptr<const Overlap> ovlp,
-                                                  const Vec<T>& pou,
-                                                  std::shared_ptr<const Mat<T>> A,
-                                                  std::shared_ptr<const Mat<T>> A_ovlp,
-                                                  std::shared_ptr<Solver<T>> A_dir,
-                                                  bool harmonic)
+std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A, bool harmonic)
 {
   const auto extension = config.get("extension", std::string("from_boundary"));
   DDM_CHECK(extension == "from_boundary" || extension == "from_ring", "ring_coarse_space: unknown extension `{}`, known: from_boundary, from_ring", extension);
-  DDM_CHECK(extension != "from_boundary" || A_dir != nullptr, "ring_coarse_space: the extension from_boundary needs the subdomain solver, which requires eliminate_boundary");
+  DDM_CHECK(fine.subdomains.size() == fine.pous.size() && fine.subdomains.size() == fine.A_subs.size(), "ring_coarse_space: {} local subdomains, but {} partitions of unity and {} matrices",
+            fine.subdomains.size(), fine.pous.size(), fine.A_subs.size());
+  DDM_CHECK(extension != "from_boundary" || fine.solvers.size() == fine.subdomains.size(),
+            "ring_coarse_space: the extension from_boundary needs the subdomain solvers, which requires eliminate_boundary");
 
-  auto subdomain_dirichlet = detail::overlapping_dirichlet_dofs(*A, A_ovlp->local(), *ovlp);
+  NeumannAssembler<T> na(A->get_symmetric_part() != nullptr ? A->get_symmetric_part() : A, fine.overlap);
+  const auto dirichlet = detail::overlapping_dirichlet_dofs(*A, *fine.A_full, *fine.overlap);
+  std::vector<Index> all_rings; // the indices of all rings in the overlapping index set, only for the vector sink below
 
-  // The layers of the ring on the overlapping subdomain, see detail::ring_layers()
-  const auto ring_layer = detail::ring_layers(pou, A_ovlp->local().pattern());
-  const auto ring = detail::ring_region(ring_layer, 2);
+  auto blocks = detail::local_bases<T>(fine.subdomains, [&](std::size_t j) {
+    const auto& subdomain = fine.subdomains[j];
+    const auto& pou = *fine.pous[j];
+    const auto& A_sub = fine.A_subs[j];
+    auto subdomain_dirichlet = subdomain.region.region_indices(dirichlet);
 
-  // Visualise the ring of the debug rank (1 on the ring, 0 elsewhere) if the user has installed a vector sink
-  if (debug::has_vec_sink<T>()) {
-    auto v = A_ovlp->create_domain_vector();
-    if (debug::vec_sink_debug_rank<T>() == ovlp->comm->rank()) {
-      auto view = v.host_view(read_write);
-      for (auto i : ring.indices()) view[i] = T{1};
+    // The layers of the ring on the local subdomain, see detail::ring_layers(). The ring is numbered by the local
+    // subdomain, the Neumann matrix needs it as a region of the overlapping subdomain of the rank
+    const auto ring_layer = detail::ring_layers(pou, A_sub->local().pattern());
+    const auto ring = detail::ring_region(ring_layer, 2);
+    const auto ring_in_overlap = subdomain.region.to_subdomain(ring);
+    if (debug::has_vec_sink<T>()) all_rings.insert(all_rings.end(), ring_in_overlap.indices().begin(), ring_in_overlap.indices().end());
+
+    auto lhs = na.matrix(Dune::ParameterTree{}, ring_in_overlap);
+
+    // D_R: the partition of unity on the ring, cut off on its inner boundary
+    auto ring_pou = lhs->create_domain_vector();
+    {
+      const auto pou_view = pou.host_view(read);
+      auto ring_pou_view = ring_pou.host_view(write);
+      for (Index k = 0; k < ring.size(); ++k) {
+        const auto i = ring.subdomain_index(k);
+        ring_pou_view[k] = ring_layer[i] == 2 ? T{0} : pou_view[i];
+      }
     }
-    ovlp->comm->reduce(v);
+    auto rhs = lhs->clone();
+    rhs->scale(ring_pou);
+
+    // The Dirichlet dofs in the numbering of the ring, still sorted. Eliminate them symmetrically; see geneo.hh
+    auto ring_dirichlet = ring.region_indices(subdomain_dirichlet);
+    std::vector<bool> is_dirichlet(ring.size(), false);
+    for (auto k : ring_dirichlet) is_dirichlet[k] = true;
+    lhs->zero_rows_and_cols(ring_dirichlet, T{1});
+    rhs->zero_rows_and_cols(ring_dirichlet, T{0});
+
+    std::shared_ptr<MultiVec<T>> ring_vectors;
+    if (!harmonic) {
+      auto eigensolver = create_eigensolver<T>(config.sub("eigensolver"), lhs, rhs);
+      eigensolver->solve();
+      ring_vectors = eigensolver->vectors();
+    }
+    else {
+      // The boundary of the ring: the outermost layer and the inner boundary, without the Dirichlet dofs. The rows of
+      // the inner boundary miss their neighbours outside of the ring, but as boundary rows they are not used. All other
+      // rows of the ring are complete.
+      std::vector<Index> boundary;
+      for (Index k = 0; k < ring.size(); ++k) {
+        const auto i = ring.subdomain_index(k);
+        if ((subdomain.layer[i] == fine.overlap->layers || ring_layer[i] == 2) && !is_dirichlet[k]) boundary.push_back(k);
+      }
+
+      auto A_ring = submatrix(A_sub->local(), ring);
+      A_ring->zero_rows(boundary);
+      auto A_ring_mat = std::make_shared<const Mat<T>>(Dune::ParameterTree{}, std::move(A_ring), nullptr);
+
+      std::shared_ptr<Solver<T>> ring_solver;
+      if (config.get("method", std::string("saddle_point")) != "saddle_point") ring_solver = create_subproblem_solver<T>(config.sub("ring_solver"), config.sub("ring_prec"), A_ring_mat);
+
+      HarmonicSpace<T> ring_space(std::move(A_ring_mat), std::move(boundary), std::move(ring_dirichlet), std::move(ring_solver));
+      ring_vectors = solve_harmonic_gevp<T>(config, lhs, rhs, ring_space);
+    }
+
+    // Copy the eigenvectors to the local subdomain and extend them
+    auto basis = std::shared_ptr<MultiVec<T>>(A_sub->local().create_domain_multivector(ring_vectors->cols()));
+    basis->unpack_rows(*ring_vectors, ring.indices(), 0);
+    if (extension == "from_boundary") {
+      // project() only reads the values on the outermost layer, which is part of the ring
+      const auto subdomain_space = detail::subdomain_harmonic_space<T>(subdomain.layer, fine.overlap->layers, A_sub, std::move(subdomain_dirichlet), fine.solvers[j]);
+      detail::project_rows(subdomain_space, Region::whole_subdomain(A_sub->rows()), *basis);
+    }
+    else detail::extend_from_ring(config, ring_layer, A_sub->local(), subdomain_dirichlet, *basis);
+
+    basis->scale_rows(pou.multivec());
+    return basis;
+  });
+
+  // Visualise the rings of the debug rank (1 on the rings, 0 elsewhere) if the user has installed a vector sink
+  if (debug::has_vec_sink<T>()) {
+    auto v = fine.A_full->create_domain_vector();
+    if (debug::vec_sink_debug_rank<T>() == fine.overlap->comm->rank()) {
+      auto view = v.host_view(read_write);
+      for (auto i : all_rings) view[i] = T{1};
+    }
+    fine.overlap->comm->reduce(v);
     auto v_novlp = A->create_domain_vector();
     v_novlp.copy_n_from(v, v_novlp.size());
     debug::add_vec_to_sink("ring", v_novlp);
   }
 
-  NeumannAssembler<T> na(A->get_symmetric_part() != nullptr ? A->get_symmetric_part() : A, ovlp);
-  auto lhs = na.matrix(Dune::ParameterTree{}, ring);
-
-  // D_R: the partition of unity on the ring, cut off on its inner boundary
-  auto ring_pou = lhs->create_domain_vector();
-  {
-    const auto pou_view = pou.host_view(read);
-    auto ring_pou_view = ring_pou.host_view(write);
-    for (Index k = 0; k < ring.size(); ++k) {
-      const auto i = ring.subdomain_index(k);
-      ring_pou_view[k] = ring_layer[i] == 2 ? T{0} : pou_view[i];
-    }
-  }
-  auto rhs = lhs->clone();
-  rhs->scale(ring_pou);
-
-  // The Dirichlet dofs in the numbering of the ring, still sorted. Eliminate them symmetrically; see geneo.hh
-  auto dirichlet = ring.region_indices(subdomain_dirichlet);
-  std::vector<bool> is_dirichlet(ring.size(), false);
-  for (auto k : dirichlet) is_dirichlet[k] = true;
-  lhs->zero_rows_and_cols(dirichlet, T{1});
-  rhs->zero_rows_and_cols(dirichlet, T{0});
-
-  std::shared_ptr<MultiVec<T>> ring_vectors;
-  if (!harmonic) {
-    auto eigensolver = create_eigensolver<T>(config.sub("eigensolver"), lhs, rhs);
-    eigensolver->solve();
-    ring_vectors = eigensolver->vectors();
-  }
-  else {
-    // The boundary of the ring: the outermost layer and the inner boundary, without the Dirichlet dofs. The rows of
-    // the inner boundary miss their neighbours outside of the ring, but as boundary rows they are not used. All other
-    // rows of the ring are complete.
-    std::vector<Index> boundary;
-    for (Index k = 0; k < ring.size(); ++k) {
-      const auto i = ring.subdomain_index(k);
-      if ((ovlp->layer[i] == ovlp->layers || ring_layer[i] == 2) && !is_dirichlet[k]) boundary.push_back(k);
-    }
-
-    auto A_ring = submatrix(A_ovlp->local(), ring);
-    A_ring->zero_rows(boundary);
-    auto A_ring_mat = std::make_shared<const Mat<T>>(Dune::ParameterTree{}, std::move(A_ring), nullptr);
-
-    std::shared_ptr<Solver<T>> ring_solver;
-    if (config.get("method", std::string("saddle_point")) != "saddle_point") ring_solver = create_subproblem_solver<T>(config.sub("ring_solver"), config.sub("ring_prec"), A_ring_mat);
-
-    HarmonicSpace<T> ring_space(std::move(A_ring_mat), std::move(boundary), std::move(dirichlet), std::move(ring_solver));
-    ring_vectors = solve_harmonic_gevp<T>(config, lhs, rhs, ring_space);
-  }
-
-  // Copy the eigenvectors to the overlapping subdomain and extend them
-  auto basis = std::shared_ptr<MultiVec<T>>(A_ovlp->local().create_domain_multivector(ring_vectors->cols()));
-  basis->unpack_rows(*ring_vectors, ring.indices(), 0);
-  if (extension == "from_boundary") {
-    // project() only reads the values on the outermost layer, which is part of the ring
-    const auto subdomain_space = detail::subdomain_harmonic_space<T>(ovlp->layer, ovlp->layers, A_ovlp, std::move(subdomain_dirichlet), std::move(A_dir));
-    detail::project_rows(subdomain_space, Region::whole_subdomain(*ovlp), *basis);
-  }
-  else detail::extend_from_ring(config, ring_layer, A_ovlp->local(), subdomain_dirichlet, *basis);
-
-  basis->scale_rows(pou.multivec());
-  return std::make_shared<CoarseSpace<T>>(ovlp, std::move(basis));
+  return std::make_shared<CoarseSpace<T>>(fine.overlap, std::move(blocks));
 }
 } // namespace ddm

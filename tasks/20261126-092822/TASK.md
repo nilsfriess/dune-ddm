@@ -1,6 +1,6 @@
 # Several subdomains per rank in the two-level Schwarz preconditioner
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 80
 - TAGS: roadmap,schwarz,coarse
 
@@ -22,5 +22,6 @@ Status 2026-11-27:
   region). Nicolaides and GenEO compute one basis per local subdomain. The coarse space stores it as one block per
   local subdomain (`CoarseSpace`), and the coarse matrix and the coarse correction work block by block. The coarse dofs
   are still numbered per rank, with the blocks of a rank one after the other; that turned out to be enough.
-- Left: MS-GFEM and the ring coarse spaces (`msgfem`, `geneo_ring`, `msgfem_ring`). TwoLevelSchwarzPrec asserts one
-  local subdomain for them.
+- Done 2026-11-27: MS-GFEM (all methods, both inner products) and the ring coarse spaces (`geneo_ring`, `msgfem_ring`,
+  both extensions) compute one basis per local subdomain too. They get the fine level as a `FineLevel` (matrices,
+  solvers and partitions of unity of the local subdomains). Tests in `tests/test_local_subdomains.cc`.
