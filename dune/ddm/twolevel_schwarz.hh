@@ -7,6 +7,7 @@
 #if HAVE_DUNE_PDELAB
 #include "coarsespaces/coarse_spaces.hh"
 #include "combined_preconditioner.hh"
+#include "dof_merge.hh"
 #include "galerkin_preconditioner.hh"
 #include "nonoverlapping_operator.hh"
 #include "overlap_extension.hh"
@@ -37,12 +38,15 @@ class TwoLevelSchwarzSolver : public Dune::PDELab::LinearResultStorage {
 public:
   template <class GFS, class CC>
   explicit TwoLevelSchwarzSolver(const GFS& gfs, const CC& cc, const Dune::ParameterTree& ptree, const std::string& subtree_name = "twolevelschwarz", bool matrix_is_additive = true)
-      : novlp_comm(make_communication(gfs))
-      , subtree(ptree.sub(subtree_name))
+      : subtree(ptree.sub(subtree_name))
       , matrix_is_additive(matrix_is_additive)
   {
     using Dune::PDELab::Backend::Native;
     using Dune::PDELab::Backend::native;
+
+    Vec tmp(gfs); // want to get the number of local DoF
+    merge = std::make_unique<DofMerge<NativeMat, NativeVec>>(make_communication(gfs), native(tmp).N());
+    novlp_comm = merge->communication();                       // merged one, or the full one if not active
 
     std::vector<Vec> template_vecs(4, gfs);
     Dune::PDELab::interpolate([](auto&&) { return 1; }, gfs, template_vecs[0]);
@@ -51,8 +55,11 @@ public:
     Dune::PDELab::interpolate([](auto&& x) { return x[0] * x[1]; }, gfs, template_vecs[3]);
     std::for_each(template_vecs.begin(), template_vecs.end(), [&](auto&& v) { Dune::PDELab::set_constrained_dofs(cc, 0., v); });
 
-    native_template_vecs.resize(template_vecs.size(), NativeVec(template_vecs[0].N()));
-    std::transform(template_vecs.begin(), template_vecs.end(), native_template_vecs.begin(), [](auto&& v) { return native(v); });
+    native_template_vecs.resize(template_vecs.size(), NativeVec(merge->size()));
+    for (std::size_t t = 0; t < template_vecs.size(); ++t) {
+      if (merge->active()) merge->reduce(native(template_vecs[t]), native_template_vecs[t]);
+      else native_template_vecs[t] = native(template_vecs[t]);
+    }
   }
 
   void apply(Mat& A, Vec& z, Vec& r, typename Dune::template FieldTraits<typename Vec::ElementType>::real_type reduction)
@@ -61,7 +68,8 @@ public:
     using Dune::PDELab::Backend::native;
     using Op = NonOverlappingOperator<NativeMat, NativeVec, NativeVec, Communication>;
 
-    if (!matrix_is_additive) ::make_additive(A, *novlp_comm);
+    std::shared_ptr<NativeMat> As = merge->active() ? merge->assemble(native(A)) : A.storage();
+    if (!matrix_is_additive) ::make_additive(*As, *novlp_comm);
 
     // If it's the first time this function is called, create the overlapping matrix.
     // In the subsequent calls, we only update the matrix.
@@ -69,18 +77,18 @@ public:
       Dune::initSolverFactories<Op>();
 
       int overlap = subtree.get("overlap", 1);
-      ovlp_comm = make_overlapping_communication(*novlp_comm, native(A), overlap).first;
+      ovlp_comm = make_overlapping_communication(*novlp_comm, *As, overlap).first;
 
       // Create a communicator on the overlapping index set
       typename Communication::AllSet allset;
       interface_ext.build(ovlp_comm->remoteIndices(), allset, allset);
       varcomm = std::make_unique<Dune::VariableSizeCommunicator<>>(interface_ext);
 
-      CreateMatrixDataHandle cmdh(native(A), ovlp_comm->indexSet());
+      CreateMatrixDataHandle cmdh(*As, ovlp_comm->indexSet());
       varcomm->forward(cmdh);
       A_ovlp = std::make_shared<NativeMat>(cmdh.getOverlappingMatrix());
 
-      AddMatrixDataHandle amdh(native(A), *A_ovlp, ovlp_comm->indexSet());
+      AddMatrixDataHandle amdh(*As, *A_ovlp, ovlp_comm->indexSet());
       varcomm->forward(amdh);
 
       pou = std::make_shared<PartitionOfUnity>(*A_ovlp, *ovlp_comm, subtree.sub("pou"), overlap);
@@ -99,7 +107,7 @@ public:
     else {
       // Update the overlapping matrix for subsequent calls
       *A_ovlp = 0;
-      AddMatrixDataHandle amdh(native(A), *A_ovlp, ovlp_comm->indexSet());
+      AddMatrixDataHandle amdh(*As, *A_ovlp, ovlp_comm->indexSet());
       varcomm->forward(amdh);
     }
 
@@ -109,7 +117,7 @@ public:
     fine->novlp_comm = novlp_comm;
 
     auto prec = std::make_shared<CombinedPreconditioner<NativeVec>>(subtree, "");
-    auto op = std::make_shared<Op>(A.storage(), novlp_comm);
+    auto op = std::make_shared<Op>(As, novlp_comm);
     prec->set_op(op);
     prec->add(fine);
 
@@ -136,12 +144,21 @@ public:
     auto solver = Dune::getSolverFromFactory(op, solver_subtree, prec);
 
     // Make the rhs consistent (this is how the preconditioner, nonoverlapping operator and scalar product expect it)
-    auto& d = native(r);
-    novlp_comm->addOwnerCopyToAll(d, d);
-
     // Solve the linear system
     Dune::InverseOperatorResult stat;
-    solver->apply(native(z), d, reduction, stat);
+    if (merge->active()) {
+      NativeVec d(merge->size()), x(merge->size());
+      merge->reduce(native(r), d);
+      merge->reduce(native(z), x);
+      novlp_comm->addOwnerCopyToAll(d, d);
+      solver->apply(x, d, reduction, stat);
+      merge->prolong(x, native(z));       // solution to all copies
+    }
+    else {
+      auto& d = native(r);
+      novlp_comm->addOwnerCopyToAll(d, d);
+      solver->apply(native(z), d, reduction, stat);
+    }
     res.converged = stat.converged;
     res.iterations = stat.iterations;
     res.elapsed = stat.elapsed;
@@ -155,7 +172,8 @@ public:
     using Dune::PDELab::Backend::native;
 
     // Make vector consistent before computing norm
-    auto x = native(v);
+    NativeVec x = merge->active() ? NativeVec(merge->size()) : native(v);
+    if (merge->active()) merge->reduce(native(v), x);
     novlp_comm->addOwnerCopyToOwnerCopy(x, x);
     return novlp_comm->norm(x);
   }
@@ -173,6 +191,7 @@ private:
   std::vector<NativeVec> native_template_vecs;
 
   Dune::ParameterTree subtree;
+  std::unique_ptr<DofMerge<NativeMat, NativeVec>> merge;
 
   bool matrix_is_additive;
 };
