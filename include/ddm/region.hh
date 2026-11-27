@@ -24,8 +24,14 @@ public:
   // The whole overlapping subdomain
   static Region whole_subdomain(const Overlap& ovlp)
   {
+    return whole_subdomain(static_cast<Index>(ovlp.layer.size()));
+  }
+
+  // All indices of a subdomain with subdomain_size indices, e.g. of a local subdomain in its own numbering
+  static Region whole_subdomain(Index subdomain_size)
+  {
     Region r;
-    r.indices_.resize(ovlp.layer.size());
+    r.indices_.resize(subdomain_size);
     std::iota(r.indices_.begin(), r.indices_.end(), Index{0});
     r.region_index_ = r.indices_;
     r.is_subdomain_ = true;
