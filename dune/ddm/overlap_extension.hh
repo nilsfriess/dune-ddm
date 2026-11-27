@@ -112,10 +112,16 @@ auto make_overlapping_communication(const Communication& novlp_comm, const Mat& 
   std::vector<int> boundary_distance(novlp_remoteids.sourceIndexSet().size(), std::numeric_limits<int>::max() - 1);
 
   // BFS initialization: enqueue all boundary DOFs with distance 0
+  std::vector<bool> share_dof(boundary_distance.size(),false);
+  for (const auto& idx : novlp_remoteids.sourceIndexSet()){
+    if (idx.local().isPublic()){
+      share_dof[idx.local().local()] = 1;
+    }
+  }
   std::vector<std::size_t> bfs_queue;
   bfs_queue.reserve(boundary_distance.size());
   for (std::size_t i = 0; i < boundary_distance.size(); ++i) {
-    if (boundary_mask[i]) {
+    if (boundary_mask[i] || share_dof[i]) {
       boundary_distance[i] = 0;
       bfs_queue.push_back(i);
     }
