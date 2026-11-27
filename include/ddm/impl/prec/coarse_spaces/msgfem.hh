@@ -42,8 +42,7 @@ namespace ddm {
  *  but in the energy of the Neumann matrix on the ring of ring_coarse_space() (see detail::ring_layers()): the energy of
  *  the function on the ring with the same values on the outermost layer that is harmonic for the ring's Neumann matrix
  *  on the rest of the ring. The shift-invert solves of the eigensolver then only need the Neumann matrix on the ring
- *  instead of the one on the whole overlapping subdomain (see detail::solve_harmonic_gevp_two_sided_ring()). This only
- *  works with one local subdomain so far.
+ *  instead of the one on the whole overlapping subdomain (see detail::solve_harmonic_gevp_two_sided_ring()).
  *
  *  Config:
  *  - method:        how to enforce the constraint in the eigenvalue problem, see solve_harmonic_gevp()
@@ -61,7 +60,6 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
   DDM_CHECK(fine.subdomains.size() == fine.pous.size() && fine.subdomains.size() == fine.A_subs.size(), "msgfem_coarse_space: {} local subdomains, but {} partitions of unity and {} matrices",
             fine.subdomains.size(), fine.pous.size(), fine.A_subs.size());
   DDM_CHECK(fine.solvers.empty() || fine.solvers.size() == fine.subdomains.size(), "msgfem_coarse_space: {} local subdomains, but {} solvers", fine.subdomains.size(), fine.solvers.size());
-  DDM_ASSERT(inner_product == "subdomain" || fine.subdomains.size() == 1, "msgfem_coarse_space: inner_product ring does not support several local subdomains yet");
 
   // TODO: With inner_product ring, the Neumann matrix on the whole subdomain is only needed for D A_neu D (and the size
   //       of the problem), which could also be built without it
@@ -90,15 +88,12 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
     std::shared_ptr<MultiVec<T>> basis;
     if (inner_product == "subdomain") basis = solve_harmonic_gevp<T>(config, lhs, rhs, harmonic_space);
     else {
-      // The ring of ring_coarse_space(), it contains the outermost layer
-      const auto ring_layer = detail::ring_layers(pou, A_sub->local().pattern());
-      std::vector<Index> ring_indices;
-      for (Index i = 0; i < std::ssize(ring_layer); ++i)
-        if (ring_layer[i] == 0) ring_indices.push_back(i);
-      const auto ring = Region::from_indices(std::ssize(ring_layer), std::move(ring_indices));
+      // The overlap where D is not 1, it contains the outermost layer. It is numbered by the local subdomain, the Neumann
+      // matrix needs it as a region of the overlapping subdomain of the rank
+      const auto ring = detail::ring_region(detail::ring_layers(pou, A_sub->local().pattern()), 0);
       Logger::get().set_stat("Coarse space/ring dofs", static_cast<double>(ring.size()));
 
-      auto A_ring = na.matrix(Dune::ParameterTree{}, ring);
+      auto A_ring = na.matrix(Dune::ParameterTree{}, subdomain.region.to_subdomain(ring));
 
       // B_ring = D A_ring D with D restricted to the ring, only used for the shift
       auto ring_pou = A_ring->create_domain_vector();

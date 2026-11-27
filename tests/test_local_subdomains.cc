@@ -531,9 +531,8 @@ int main(int argc, char** argv)
 
       const auto fine = fine_level(*prec);
       for (const auto& c : coarse_space_cases) {
-        // TODO: The ring coarse spaces and the ring inner product of MS-GFEM do not support several local subdomains yet
-        const bool ring = c.type != "msgfem" || std::ranges::find(c.config, std::pair<std::string, std::string>{"inner_product", "ring"}) != c.config.end();
-        if (c.harmonic() && ring && local_subdomains > 1) continue;
+        // TODO: The ring coarse spaces do not support several local subdomains yet
+        if ((c.type == "geneo_ring" || c.type == "msgfem_ring") && local_subdomains > 1) continue;
         // One rank with one local subdomain has no overlap, so there is no boundary for the harmonic functions
         if (c.harmonic() && size == 1 && local_subdomains == 1) continue;
 

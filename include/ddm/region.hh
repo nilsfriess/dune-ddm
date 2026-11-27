@@ -92,6 +92,18 @@ public:
     return result;
   }
 
+  // Converts inner, a region of this region (created for size() indices), to a region of the subdomain this region was
+  // created for. It has the same indices in the same order, e.g. a ring of a local subdomain as a region of the
+  // overlapping subdomain of the rank
+  Region to_subdomain(const Region& inner) const
+  {
+    DDM_CHECK(inner.subdomain_size() == size(), "Region::to_subdomain: inner was created for {} indices, but this region has {}", inner.subdomain_size(), size());
+    std::vector<Index> indices;
+    indices.reserve(inner.size());
+    for (auto k : inner.indices()) indices.push_back(subdomain_index(k));
+    return from_indices(subdomain_size(), std::move(indices));
+  }
+
 private:
   std::vector<Index> indices_;      ///< region index -> subdomain index
   std::vector<Index> region_index_; ///< subdomain index -> region index, -1 outside the region

@@ -128,10 +128,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
 
   // The layers of the ring on the overlapping subdomain, see detail::ring_layers()
   const auto ring_layer = detail::ring_layers(pou, A_ovlp->local().pattern());
-  std::vector<Index> ring_indices;
-  for (Index i = 0; i < std::ssize(ring_layer); ++i)
-    if (ring_layer[i] >= 0) ring_indices.push_back(i);
-  const auto ring = Region::from_indices(std::ssize(ring_layer), std::move(ring_indices));
+  const auto ring = detail::ring_region(ring_layer, 2);
 
   // Visualise the ring of the debug rank (1 on the ring, 0 elsewhere) if the user has installed a vector sink
   if (debug::has_vec_sink<T>()) {

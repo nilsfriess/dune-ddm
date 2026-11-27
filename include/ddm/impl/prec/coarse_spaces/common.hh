@@ -95,6 +95,19 @@ std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
   }
   return layer;
 }
+
+/* The region of the indices with ring layer 0 to max_layer (see ring_layers()). max_layer = 0 gives the overlap, where
+ * D is not 1 (the ring of msgfem_coarse_space() with inner_product ring), max_layer = 2 the ring of
+ * ring_coarse_space().
+ */
+inline Region ring_region(std::span<const int> ring_layer, int max_layer)
+{
+  std::vector<Index> indices;
+  for (Index i = 0; i < std::ssize(ring_layer); ++i)
+    if (ring_layer[i] >= 0 && ring_layer[i] <= max_layer) indices.push_back(i);
+  return Region::from_indices(std::ssize(ring_layer), std::move(indices));
+}
+
 /** Builds the blocks of a coarse space (see CoarseSpace) from the local subdomains of a rank (see
  *  partition_matrix_with_overlap()).
  *
