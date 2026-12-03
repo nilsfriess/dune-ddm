@@ -111,7 +111,7 @@ auto make_overlapping_communication(const Communication& novlp_comm, const Mat& 
 
   std::vector<int> boundary_distance(novlp_remoteids.sourceIndexSet().size(), std::numeric_limits<int>::max() - 1);
 
-  // BFS initialization: enqueue all boundary DOFs with distance 0
+  // BFS initialization: enqueue all boundary DOFs and all shared (public) DOFs with distance 0.
   std::vector<bool> share_dof(boundary_distance.size(),false);
   for (const auto& idx : novlp_remoteids.sourceIndexSet()){
     if (idx.local().isPublic()){
@@ -168,7 +168,7 @@ auto make_overlapping_communication(const Communication& novlp_comm, const Mat& 
   for (const auto& ranks : rt.rankmap) nbs_set.insert(ranks.begin(), ranks.end());
 
   // Set up the extended parallel index set by modifying public state.
-  // DOFs within (overlap + 2) layers of the boundary are marked as public.
+  // DOFs within (overlap + 2) layers of the boundary or of a shared DOF are marked as public.
   //
   // Theoretical lower bound: DOFs at distance <= overlap-1 need to send graph info
   // during the overlap extension rounds (round r needs distance r DOFs to send).

@@ -12,11 +12,14 @@
  *   - the matrix is not additive (matrix_is_additive = false).
  *
  * ALUGrid creates one ghost entity per shared face, so a neighbour cell that touches this rank across
- * two faces appears twice, and both copies get the same global numbers. The program reports
+ * two faces appears twice, and both copies get the same global numbers. TwoLevelSchwarzSolver merges
+ * these copies (dune/ddm/dof_merge.hh) before it builds the overlap. The program reports
  *   1. how many local DoFs share their global number with another local DoF (duplicate ghost DoFs),
- *   2. how many rows of the overlapping matrix have a zero or missing diagonal,
- *   3. whether the solver converged and the relative residual of the solution,
- * and returns 0 only if there are no zero-diagonal rows and the residual was reduced as requested.
+ *   2. how many rows of the overlapping matrix have a zero or missing diagonal (after merging),
+ *   3. whether the solver converged, the relative residual and the solution integral,
+ * and returns 0 only if there are no zero-diagonal rows and the solver converged.
+ * With -space.entityset overlapping the ghost cells are left out (walls between the ranks): the
+ * solver converges, but the integral differs from the one-rank run.
  *
  * Run e.g.: mpirun -np 2 ./convectiondiffusiondg_ghosts -grid.type simplex -grid.cells 16
  */
