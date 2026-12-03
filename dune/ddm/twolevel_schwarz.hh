@@ -24,6 +24,9 @@
 #include <dune/pdelab/solver/newton.hh>
 #include <memory>
 
+#include <iomanip>
+#include <sstream>
+
 // Wrapper for usage in PDELab's Newton solver
 template <class Mat, class Vec>
 class TwoLevelSchwarzSolver : public Dune::PDELab::LinearResultStorage {
@@ -139,7 +142,11 @@ public:
       solver_subtree["verbose"] = "0";
     }
     solver_subtree["verbose"] = rank == 0 ? solver_subtree["verbose"] : "0"; // verbosity is only set on MPI root rank
-    solver_subtree["reduction"] = std::to_string(reduction);
+
+    // Precision not loss by passing to istl
+    std::ostringstream red;
+    red << std::setprecision(17) << reduction;   // 1e-8 -> "1e-08", no digits lost
+    solver_subtree["reduction"] = red.str();
 
     auto solver = Dune::getSolverFromFactory(op, solver_subtree, prec);
 
