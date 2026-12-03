@@ -81,7 +81,7 @@ public:
     // The merged index set: one entry per global number, with the attribute of the copies and public
     // if any copy is public
     merged_comm_ = std::make_shared<Communication>(c, Dune::SolverCategory::nonoverlapping);
-    auto& ris = merged_comm_->indexSet();
+    auto& ris = merged_comm_->indexSet(); // reduce index set
     ris.beginResize();
     for (std::size_t k = 0; k < M_; ++k)
       ris.add(glob[first_[k]], {k, static_cast<Dune::OwnerOverlapCopyAttributeSet::AttributeSet>(attr[first_[k]]), static_cast<bool>(upub[k])});
