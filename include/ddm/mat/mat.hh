@@ -215,6 +215,21 @@ public:
 
   const ElementBlocks<T>* element_blocks() const { return element_blocks_.has_value() ? &element_blocks_.value() : nullptr; }
 
+  // Replaces the recorded element blocks (see set_record_values()), e.g. by those of a matrix this one is a block of
+  // (see extract_block())
+  void set_element_blocks(ElementBlocks<T> blocks) { element_blocks_ = std::move(blocks); }
+
+  // The field of every local index for a system of PDEs, e.g. 0 for the velocity and 1 for the pressure dofs of a
+  // Stokes matrix (see field_indices())
+  void set_fields(std::vector<int> fields)
+  {
+    DDM_CHECK(std::ssize(fields) == rows(), "Mat: set_fields() got {} fields for {} rows", fields.size(), rows());
+    fields_ = std::move(fields);
+  }
+
+  // The fields set with set_fields(), empty if none were set
+  const std::vector<int>& fields() const { return fields_; }
+
 private:
   friend class LocalMat<T>;
 
@@ -242,6 +257,8 @@ private:
   std::shared_ptr<const Mat<T>> A_sym_ = nullptr; // optional symmetric matrix that can be attached to this matrix, see attach_symmetric_matrix()
 
   std::vector<Vec<T>> near_kernel_; // (Near) kernel modes
+
+  std::vector<int> fields_; ///< see fields()
 
   Logger::Event* apply_event_; ///< apply() and applyscaleadd()
 };

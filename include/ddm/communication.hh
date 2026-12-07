@@ -9,6 +9,8 @@
 #include "ddm/logger.hh"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <dune/common/exceptions.hh>
@@ -20,6 +22,7 @@
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <typeindex>
 #include <utility>
@@ -409,6 +412,44 @@ public:
     std::size_t owners = std::ranges::count_if(owner_mask, [&](auto&& e) { return e != 0; });
     MPI_Allreduce(MPI_IN_PLACE, &owners, 1, Dune::MPITraits<std::size_t>::getType(), MPI_SUM, c.comm_);
     return owners;
+  }
+
+  /** The Communication of the given local indices: local index k of the result is indices[k], with its owner and
+   *  global id. The indices must be distinct, and an index that several ranks hold must be among the indices on all of
+   *  them or on none; both are checked on all ranks. Collective.
+   */
+  Communication subcommunication(std::span<const Index> indices) const
+  {
+    const auto n = static_cast<Index>(roots_.size());
+
+    // An index is consistent if the sum of +1 (in the subset) and -1 (not in it) over its holders is +-(number of
+    // holders). The counts of invalid and inconsistent indices are summed over all ranks, so that all of them throw
+    std::array<std::size_t, 2> errors{}; // indices out of range or given twice, inconsistent indices
+    auto in_subset = create_vec<double>(Dune::ParameterTree{}, n);
+    auto holders = create_vec<double>(Dune::ParameterTree{}, n);
+    {
+      auto view = in_subset.host_view(read_write);
+      std::fill(view.begin(), view.end(), -1.0);
+      for (auto i : indices)
+        if (i < 0 || i >= n || view[i] == 1.0) ++errors[0];
+        else view[i] = 1.0;
+    }
+    holders = 1.0;
+    reduce(in_subset);
+    reduce(holders);
+    {
+      const auto in_subset_view = in_subset.host_view(read);
+      const auto holders_view = holders.host_view(read);
+      for (Index i = 0; i < n; ++i) errors[1] += std::abs(in_subset_view[i]) != holders_view[i] ? 1 : 0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, errors.data(), 2, Dune::MPITraits<std::size_t>::getType(), MPI_SUM, c.comm_);
+    DDM_CHECK(errors[0] == 0, "communication: subcommunication() got {} indices that are out of range or given twice", errors[0]);
+    DDM_CHECK(errors[1] == 0, "communication: subcommunication() got {} shared indices on some of their ranks only", errors[1]);
+
+    std::vector<CommunicationNodes> roots;
+    roots.reserve(indices.size());
+    for (auto i : indices) roots.push_back(roots_[static_cast<std::size_t>(i)]);
+    return Communication(c.comm_, roots);
   }
 
 private:
