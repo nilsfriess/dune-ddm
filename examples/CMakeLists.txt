@@ -35,4 +35,9 @@ if (${dune-pdelab_FOUND})
    add_executable(ex6 ex6.cc)
    target_link_libraries(ex6 PUBLIC duneddm)
    target_link_dune_default_libraries(ex6)
+
+   # 2d Stokes example with a high-contrast viscosity, Q2-P0 elements
+   add_executable(ex7 ex7.cc)
+   target_link_libraries(ex7 PUBLIC duneddm)
+   target_link_dune_default_libraries(ex7)
 endif()
