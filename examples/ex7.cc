@@ -10,6 +10,14 @@
 //   K = [ A  B^T ]   A from (2 mu eps(u), eps(v)),
 //       [ B  0   ]   B from -(q, div u).
 //
+// With problem.gamma = gamma > 0 (default 0), the velocity block is augmented (augmented Lagrangian method):
+//
+//   A_gamma = A + gamma B^T W^{-1} B,   W from (p / mu, q).
+//
+// For P0, W is diagonal with W_K = |K| / mu_K on the element K, so the new term gamma (mu P div u, P div v), with the
+// L2 projection P onto P0, is an integral over one element too. Since B u = 0, it does not change the solution, but it
+// makes the Schur complement B A_gamma^{-1} B^T spectrally close to W / (1 + gamma).
+//
 // Every term is an integral over one element, so, unlike the DG examples ex2 and ex3, the function space does not need
 // UGGrid's ghost elements: as in ex0, every rank only has its own elements. K has the constant pressure in its kernel:
 // the pressure is only determined up to a constant. After the solve, it is shifted to mean zero.
@@ -143,10 +151,11 @@ private:
 /** The local operator of the Stokes equations on one element K, for the function space (velocity, pressure) with Q2
  *  velocity and P0 pressure. Its bilinear form is
  *
- *    (2 mu eps(u), eps(v)) - (p, div v) - (q, div u),
+ *    (2 mu eps(u), eps(v)) + gamma (mu P div u, P div v) - (p, div v) - (q, div u) [- (p / mu, q) / (1 + gamma)],
  *
- *  and its right-hand side (f, v). mu is constant on K. The pressure basis function of K is 1 on K, so the row of B for
- *  K is -d, with d_i = int_K div phi_i for the velocity basis functions phi_i.
+ *  with the last term only for the matrix of a block preconditioner, and its right-hand side is (f, v). mu is constant on
+ *  K. The pressure basis function of K is 1 on K, so the row of B for K is -d, with d_i = int_K div phi_i for the
+ *  velocity basis functions phi_i.
  */
 class StokesOperator : public Dune::PDELab::FullVolumePattern, public Dune::PDELab::LocalOperatorDefaultFlags {
 public:
@@ -154,8 +163,12 @@ public:
   enum { doAlphaVolume = true };
   enum { doLambdaVolume = true };
 
-  explicit StokesOperator(const Problem& problem)
+  // gamma: the augmentation parameter. With schur_approximation, the pressure block is -W / (1 + gamma) instead of 0,
+  // for the matrix of a block preconditioner
+  StokesOperator(const Problem& problem, double gamma, bool schur_approximation)
       : problem_(problem)
+      , gamma_(gamma)
+      , schur_approximation_(schur_approximation)
   {
   }
 
@@ -196,7 +209,7 @@ public:
       const auto f = problem_.f(eg.entity(), qp.position());
       const double w = qp.weight() * geo.integrationElement(qp.position());
       for (int c = 0; c < dim; ++c)
-        for (std::size_t k = 0; k < scalar.size(); ++k) r.accumulate(velocity.child(c), k, -f[c] * phi[k] * w);
+        for (std::size_t k = 0; k < scalar.size(); ++k) r.accumulate(velocity.child(c), k, -f[c] * phi[k][0] * w);
     }
   }
 
@@ -250,6 +263,15 @@ private:
       for (std::size_t k = 0; k < m; ++k) d[k].axpy(w, grad[k]);
     }
 
+    // The row of B for K is -d and W_K = |K| / mu, so gamma B^T W^{-1} B is gamma mu / |K| d d^T on K
+    const double volume = geo.volume();
+    for (int c = 0; c < dim; ++c)
+      for (std::size_t k = 0; k < m; ++k) {
+        const auto j = velocity.child(c).localIndex(k);
+        for (int t = 0; t < dim; ++t)
+          for (std::size_t l = 0; l < m; ++l) K[velocity.child(t).localIndex(l) * n + j] += gamma_ * mu / volume * d[k][c] * d[l][t];
+      }
+
     // B and B^T
     const auto p = pressure.localIndex(0);
     for (int c = 0; c < dim; ++c)
@@ -258,10 +280,13 @@ private:
         K[p * n + j] -= d[k][c];
         K[j * n + p] -= d[k][c];
       }
+    if (schur_approximation_) K[p * n + p] = -volume / (mu * (1 + gamma_));
     return K;
   }
 
   const Problem& problem_;
+  double gamma_;
+  bool schur_approximation_;
 };
 
 /** The field of every dof of the composite function space gfs: the index of the child of gfs that the dof belongs to
@@ -330,7 +355,8 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   // satisfies the boundary condition.
   const Problem problem(config.sub("problem"));
   using LOP = StokesOperator;
-  LOP lop(problem);
+  const double gamma = config.get("problem.gamma", 0.0);
+  LOP lop(problem, gamma, false);
   using MBE = Dune::PDELab::ISTL::BCRSMatrixBackend<>;
   using GO = Dune::PDELab::GridOperator<GFS, GFS, LOP, MBE, RF, RF, RF, CC, CC>;
   GO go(gfs, cc, gfs, cc, lop, MBE(19));
@@ -347,7 +373,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   for (std::size_t i = 0; i < fields.size(); ++i)
     if (comm->roots()[i].rank == comm->rank()) ++n_dofs[static_cast<std::size_t>(fields[i])];
   gv.comm().sum(n_dofs.data(), 2);
-  logger::info("ex7: {} velocity dofs, {} pressure dofs", n_dofs[0], n_dofs[1]);
+  logger::info("ex7: {} velocity dofs, {} pressure dofs, gamma {}", n_dofs[0], n_dofs[1], gamma);
 
   // Fix the first pressure dof of rank 0 to zero. P0 dofs are not shared, so rank 0 is the only rank holding it.
   if (config.get("problem.pin_pressure", false)) {
