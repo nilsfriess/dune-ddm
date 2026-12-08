@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <dune/common/parametertree.hh>
 #include <memory>
+#include <ostream>
 #include <span>
 #include <string>
 #include <utility>
@@ -256,5 +257,12 @@ Vec<T> create_vec(const Dune::ParameterTree& config, Index n)
   DDM_CHECK(n >= 0, "vec: negative size {}", n);
   initialize();
   return Vec<T>(VecRegistry<T>::instance().create("vec", config, "istl", n));
+}
+
+// Only the size, for error messages: DUNE's flexible GMRES puts a vector into the message of an exception
+template <class T>
+std::ostream& operator<<(std::ostream& stream, const Vec<T>& v)
+{
+  return stream << "vector of size " << v.size();
 }
 } // namespace ddm
