@@ -35,6 +35,15 @@
 //
 //   ./ex7 -problem.pin_pressure true -prec.type lu -solver.type direct
 //
+// With problem.elliptic true, only the velocity block is solved, A_gamma u = f, with the pressure zero. This is the
+// problem a block preconditioner has to solve for the velocity (and, for large gamma, the penalty method for Stokes).
+// A_gamma is a linear elasticity operator: on a subdomain without Dirichlet dofs, its Neumann matrix has the three
+// rigid body motions in its kernel, so the MS-GFEM eigenproblem has three zero eigenvalues there:
+//
+//   mpirun -np 4 ./ex7 -problem.elliptic true -problem.gamma 10 -prec.type tlschwarz -prec.coarse_space_type msgfem
+//       -prec.fine.variant restricted -prec.coarse_mode deflated -prec.fine.local_subdomains 4
+//       -prec.coarse_space.eigensolver.print_eigenvalues true -solver.verbosity 1
+//
 // The solution, the viscosity and the rank of each element are written to ex7.vtu.
 
 #include "examples/assembly.hh"
@@ -48,6 +57,7 @@
 #include <ddm/check.hh>
 #include <ddm/index.hh>
 #include <ddm/logger.hh>
+#include <ddm/mat/block.hh>
 #include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
 #include <ddm/vec/vec.hh>
@@ -388,11 +398,34 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
     for (auto i : pinned) view[static_cast<std::size_t>(i)] = 0;
   }
 
-  // Step 4: Solve with the preconditioner and solver of the options prec.* and solver.*
-  auto P = ddm::create_prec<RF>(config.sub("prec"), A);
-  auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
+  // Step 4: Solve with the preconditioner and solver of the options prec.* and solver.*: the whole system, or with
+  // problem.elliptic only the velocity block A_gamma d_u = r_u, with d = (d_u, 0)
+  A->set_fields(fields);
   auto d = A->create_domain_vector();
-  solver->solve(r, d);
+  d = 0.0;
+  if (config.get("problem.elliptic", false)) {
+    const auto velocity = ddm::field_indices(*A, 0);
+    const auto A_u = ddm::extract_block(*A, velocity);
+    auto [d_u, r_u] = A_u->create_vectors();
+    {
+      const auto r_view = r.host_view(ddm::read);
+      auto r_u_view = r_u.host_view(ddm::write);
+      for (std::size_t k = 0; k < velocity.size(); ++k) r_u_view[k] = r_view[velocity[k]];
+    }
+    d_u = 0.0;
+    auto P = ddm::create_prec<RF>(config.sub("prec"), A_u);
+    auto solver = ddm::create_solver<RF>(config.sub("solver"), A_u, P);
+    solver->solve(r_u, d_u);
+
+    const auto d_u_view = d_u.host_view(ddm::read);
+    auto d_view = d.host_view(ddm::read_write);
+    for (std::size_t k = 0; k < velocity.size(); ++k) d_view[velocity[k]] = d_u_view[k];
+  }
+  else {
+    auto P = ddm::create_prec<RF>(config.sub("prec"), A);
+    auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
+    solver->solve(r, d);
+  }
 
   X x = x0;
   {
