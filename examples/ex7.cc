@@ -59,6 +59,19 @@
 //         -prec.fine.variant restricted -prec.coarse_mode deflated -prec.fine.local_subdomains 4
 //         -prec.coarse_space.eigensolver.print_eigenvalues true -solver.verbosity 1
 //
+// - with two-level Schwarz and MS-GFEM on the whole system. Built from K_gamma itself, this does not work: the Neumann
+//   matrices of K_gamma are indefinite, so they define no energy for the MS-GFEM eigenproblem (the eigensolvers break
+//   down), and even with the energy below, the method stalls for large gamma. With problem.prec_matrix true, the
+//   preconditioner is built from P_gamma instead (FGMRES still solves K_gamma), which works even with the Neumann
+//   matrices of P_gamma. With problem.energy true, the block-diagonal energy diag(A_gamma, W / (1 + gamma)) is attached
+//   to the matrix of the preconditioner (see Mat::attach_symmetric_matrix()): the coarse space then consists of discrete
+//   harmonic functions of that matrix, measured in this energy, which needs fewer iterations for large gamma:
+//
+//     mpirun -np 4 ./ex7 -problem.gamma 10 -problem.prec_matrix true -problem.energy true -prec.type tlschwarz
+//         -prec.coarse_space_type msgfem -prec.fine.variant restricted -prec.coarse_mode deflated
+//         -prec.fine.local_subdomains 4 -prec.coarse_space.eigensolver.type lanczos
+//         -prec.coarse_space.eigensolver.threshold 4 -solver.type fgmres -solver.verbosity 1
+//
 // The options are read from the ini files in -config and the command line, see read_config() in run.hh.
 // examples/ini/ex7.ini solves the inclusions problem in parallel with the block preconditioner and MS-GFEM for the
 // velocity block:
@@ -182,14 +195,19 @@ private:
   double contrast_;
 };
 
+// The matrix StokesOperator assembles: the system K_gamma, the preconditioning matrix P_gamma of the block
+// preconditioner, or the block-diagonal energy diag(A_gamma, W / (1 + gamma)) (see the comment at the top of the file)
+enum class StokesMatrix { system, preconditioner, energy };
+
 /** The local operator of the Stokes equations on one element K, for the function space (velocity, pressure) with Q2
  *  velocity and P0 pressure. Its bilinear form is
  *
  *    (2 mu eps(u), eps(v)) + gamma (mu P div u, P div v) - (p, div v) - (q, div u) [- (p / mu, q) / (1 + gamma)],
  *
- *  with the last term only for the matrix of a block preconditioner, and its right-hand side is (f, v). mu is constant on
- *  K. The pressure basis function of K is 1 on K, so the row of B for K is -d, with d_i = int_K div phi_i for the
- *  velocity basis functions phi_i.
+ *  with the last term only for the matrix of a block preconditioner, and its right-hand side is (f, v). The energy
+ *  instead has no coupling terms -(p, div v) - (q, div u) and the last term with a plus sign. mu is constant on K. The
+ *  pressure basis function of K is 1 on K, so the row of B for K is -d, with d_i = int_K div phi_i for the velocity basis
+ *  functions phi_i.
  */
 class StokesOperator : public Dune::PDELab::FullVolumePattern, public Dune::PDELab::LocalOperatorDefaultFlags {
 public:
@@ -197,12 +215,11 @@ public:
   enum { doAlphaVolume = true };
   enum { doLambdaVolume = true };
 
-  // gamma: the augmentation parameter. With schur_approximation, the pressure block is -W / (1 + gamma) instead of 0,
-  // for the matrix of a block preconditioner
-  StokesOperator(const Problem& problem, double gamma, bool schur_approximation)
+  // gamma: the augmentation parameter, matrix: which of the three matrices the operator assembles
+  StokesOperator(const Problem& problem, double gamma, StokesMatrix matrix)
       : problem_(problem)
       , gamma_(gamma)
-      , schur_approximation_(schur_approximation)
+      , matrix_(matrix)
   {
   }
 
@@ -306,21 +323,23 @@ private:
           for (std::size_t l = 0; l < m; ++l) K[velocity.child(t).localIndex(l) * n + j] += gamma_ * mu / volume * d[k][c] * d[l][t];
       }
 
-    // B and B^T
+    // B and B^T, except in the energy, and the pressure block
     const auto p = pressure.localIndex(0);
-    for (int c = 0; c < dim; ++c)
-      for (std::size_t k = 0; k < m; ++k) {
-        const auto j = velocity.child(c).localIndex(k);
-        K[p * n + j] -= d[k][c];
-        K[j * n + p] -= d[k][c];
-      }
-    if (schur_approximation_) K[p * n + p] = -volume / (mu * (1 + gamma_));
+    if (matrix_ != StokesMatrix::energy)
+      for (int c = 0; c < dim; ++c)
+        for (std::size_t k = 0; k < m; ++k) {
+          const auto j = velocity.child(c).localIndex(k);
+          K[p * n + j] -= d[k][c];
+          K[j * n + p] -= d[k][c];
+        }
+    if (matrix_ == StokesMatrix::preconditioner) K[p * n + p] = -volume / (mu * (1 + gamma_));
+    if (matrix_ == StokesMatrix::energy) K[p * n + p] = volume / (mu * (1 + gamma_));
     return K;
   }
 
   const Problem& problem_;
   double gamma_;
-  bool schur_approximation_;
+  StokesMatrix matrix_;
 };
 
 /** The field of every dof of the composite function space gfs: the index of the child of gfs that the dof belongs to
@@ -390,7 +409,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   const Problem problem(config.sub("problem"));
   using LOP = StokesOperator;
   const double gamma = config.get("problem.gamma", 0.0);
-  LOP lop(problem, gamma, false);
+  LOP lop(problem, gamma, StokesMatrix::system);
   using MBE = Dune::PDELab::ISTL::BCRSMatrixBackend<>;
   using GO = Dune::PDELab::GridOperator<GFS, GFS, LOP, MBE, RF, RF, RF, CC, CC>;
   GO go(gfs, cc, gfs, cc, lop, MBE(19));
@@ -404,13 +423,22 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   A->set_fields(fields);
 
   // The block preconditioner is built from the preconditioning matrix P_gamma (see above), assembled with a second grid
-  // operator. All other preconditioners are built from K_gamma
+  // operator. All other preconditioners are built from K_gamma, or with problem.prec_matrix from P_gamma too
   std::shared_ptr<ddm::Mat<RF>> M = A;
-  if (config.get("prec.type", std::string()) == "block_triangular") {
-    LOP lop_prec(problem, gamma, true);
+  if (config.get("prec.type", std::string()) == "block_triangular" || config.get("problem.prec_matrix", false)) {
+    LOP lop_prec(problem, gamma, StokesMatrix::preconditioner);
     GO go_prec(gfs, cc, gfs, cc, lop_prec, MBE(19));
     M = ddm::examples::assemble_jacobian(config, go_prec, x0, comm);
     M->set_fields(fields);
+  }
+
+  // With problem.energy, the block-diagonal energy diag(A_gamma, W / (1 + gamma)) is attached to the matrix of the
+  // preconditioner (see Mat::attach_symmetric_matrix()), for MS-GFEM on the whole system, whose matrices K_gamma and
+  // P_gamma are indefinite (see the comment at the top of the file)
+  if (config.get("problem.energy", false)) {
+    LOP lop_energy(problem, gamma, StokesMatrix::energy);
+    GO go_energy(gfs, cc, gfs, cc, lop_energy, MBE(19));
+    M->attach_symmetric_matrix(ddm::examples::assemble_jacobian(config, go_energy, x0, comm));
   }
 
   // The number of velocity and pressure dofs, each counted on its owner
