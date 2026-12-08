@@ -21,10 +21,17 @@
 #include <dune/common/parametertree.hh>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <type_traits>
 
 namespace ddm {
 namespace {
+std::string& default_direct_solver_type()
+{
+  static std::string type;
+  return type;
+}
+
 template <class T>
 void register_all()
 {
@@ -47,7 +54,13 @@ void register_all()
 #endif
   // The LU decomposition of each backend, the default for exact solves of subproblems (see create_subproblem_solver()).
   // UMFPACK has no float, so float uses STRUMPACK if it is available
+  // With set_default_direct_solver(), "lu" stands for that type instead.
   register_prec<T>("lu", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) -> std::shared_ptr<Prec<T>> {
+    if (const auto& type = default_direct_solver(); !type.empty()) {
+      auto replacement = config;
+      replacement["type"] = type;
+      return create_prec<T>(replacement, std::move(A));
+    }
 #ifdef DUNE_DDM_HAVE_STRUMPACK
     if constexpr (std::is_same_v<T, float>) return std::make_shared<StrumpackPrec<T>>(config, std::move(A));
 #endif
@@ -102,6 +115,17 @@ void register_events()
   for (const auto* event : {"spmm", "dot"}) logger.registerOrGetEvent("Harmonic basis", event);
 }
 } // namespace
+
+void set_default_direct_solver(std::string type)
+{
+  DDM_CHECK(type != "lu", "set_default_direct_solver: the default direct solver cannot be `lu` itself");
+  default_direct_solver_type() = std::move(type);
+}
+
+const std::string& default_direct_solver()
+{
+  return default_direct_solver_type();
+}
 
 void initialize()
 {

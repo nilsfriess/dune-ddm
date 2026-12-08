@@ -6,6 +6,7 @@
 //  - write_results() writes the configuration, the result of the solver and the timings of all ranks to a JSON file.
 
 #include <ddm/logger.hh>
+#include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
 #include <dune/common/parametertree.hh>
 #include <dune/common/parametertreeparser.hh>
@@ -25,9 +26,12 @@ namespace ddm::examples {
  *
  *    mpirun -np 64 ./ex2 -config "ex2.ini msgfem_ring.ini" -grid.refine 2
  *
- *  Also applies the timing options:
- *  - timing.barriers: barriers between the phases of a run and of the setup of the preconditioner (see
- *                     Logger::set_phase_barriers()), so that every phase is timed from a common start (default false)
+ *  Also applies the options
+ *  - timing.barriers:       barriers between the phases of a run and of the setup of the preconditioner (see
+ *                           Logger::set_phase_barriers()), so that every phase is timed from a common start (default
+ *                           false)
+ *  - default_direct_solver: the preconditioner type of all exact solves of subproblems whose type is not configured,
+ *                           e.g. pardiso (see set_default_direct_solver(), default: the LU decomposition of the backend)
  */
 inline Dune::ParameterTree read_config(int argc, char** argv)
 {
@@ -42,6 +46,7 @@ inline Dune::ParameterTree read_config(int argc, char** argv)
   Dune::ParameterTreeParser::readOptions(argc, argv, config);
 
   Logger::get().set_phase_barriers(config.get("timing.barriers", false));
+  if (config.hasKey("default_direct_solver")) set_default_direct_solver(config["default_direct_solver"]);
   return config;
 }
 

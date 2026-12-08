@@ -154,6 +154,18 @@ void register_prec(std::string name, BackendId backend, typename PrecRegistry<T>
   PrecRegistry<T>::instance().add(std::move(name), backend, std::move(factory));
 }
 
+/** Sets the preconditioner type that the type "lu" creates, i.e. the exact solver of all subproblems whose
+ *  preconditioner type is not configured (see create_subproblem_solver()): the subdomain, coarse and shift-invert solves
+ *  and the blocks of BlockTriangularPrec. Empty (the default) for the LU decomposition of the backend (UMFPACK, STRUMPACK
+ *  for float). The solver gets the config of the "lu" it replaces, so its own options can still be set there, e.g.
+ *  prec.coarse_space.eigensolver.prec.mtype for PARDISO. Not thread-safe: set it before creating preconditioners, e.g.
+ *  from the option default_direct_solver of the examples (see read_config() in examples/run.hh).
+ */
+void set_default_direct_solver(std::string type);
+
+// The type set with set_default_direct_solver(), empty for the LU decomposition of the backend
+const std::string& default_direct_solver();
+
 template <class T>
 std::shared_ptr<Prec<T>> create_prec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
 {
