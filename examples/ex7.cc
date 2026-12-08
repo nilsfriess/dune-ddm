@@ -30,19 +30,34 @@
 // - manufactured: mu = 1 and the exact solution u = curl psi = (d psi / dy, -d psi / dx) with
 //   psi = sin^2(pi x) sin^2(pi y), and p = cos(pi x) + cos(pi y). The L2 errors of velocity and pressure are printed.
 //
-// For now, the system is solved with a direct solver on one rank. UMFPACK cannot factorise the singular matrix K, so
-// problem.pin_pressure fixes one pressure dof to zero:
+// The system can be solved
+// - with a direct solver on one rank. UMFPACK cannot factorise the singular matrix K, so problem.pin_pressure fixes one
+//   pressure dof to zero:
 //
-//   ./ex7 -problem.pin_pressure true -prec.type lu -solver.type direct
+//     ./ex7 -problem.pin_pressure true -prec.type lu -solver.type direct
 //
-// With problem.elliptic true, only the velocity block is solved, A_gamma u = f, with the pressure zero. This is the
-// problem a block preconditioner has to solve for the velocity (and, for large gamma, the penalty method for Stokes).
-// A_gamma is a linear elasticity operator: on a subdomain without Dirichlet dofs, its Neumann matrix has the three
-// rigid body motions in its kernel, so the MS-GFEM eigenproblem has three zero eigenvalues there:
+// - with GMRES and the block preconditioner (prec.type block_triangular, see BlockTriangularPrec). It is built from the
+//   preconditioning matrix
 //
-//   mpirun -np 4 ./ex7 -problem.elliptic true -problem.gamma 10 -prec.type tlschwarz -prec.coarse_space_type msgfem
-//       -prec.fine.variant restricted -prec.coarse_mode deflated -prec.fine.local_subdomains 4
-//       -prec.coarse_space.eigensolver.print_eigenvalues true -solver.verbosity 1
+//     P_gamma = [ A_gamma  B^T              ]
+//               [ B        -W / (1 + gamma) ]
+//
+//   which is assembled with a second grid operator. The lower variant (the default) applies z_u = S_u r_u and then
+//   z_p = -(1 + gamma) W^{-1} (r_p - B z_u). S_u is an exact solve with A_gamma (one rank only) or one application of a
+//   preconditioner for it, e.g. two-level Schwarz with MS-GFEM. W is diagonal, so Jacobi is exact for the pressure
+//   block. K does not need to be pinned: its right-hand side lies in its range, and GMRES converges to one of the
+//   solutions.
+//
+//     ./ex7 -problem.gamma 10 -prec.type block_triangular -prec.field1_prec.type jacobi -solver.verbosity 1
+//
+// - with problem.elliptic true, only the velocity block is solved, A_gamma u = f, with the pressure zero. This is the
+//   problem a block preconditioner has to solve for the velocity (and, for large gamma, the penalty method for Stokes).
+//   A_gamma is a linear elasticity operator: on a subdomain without Dirichlet dofs, its Neumann matrix has the three
+//   rigid body motions in its kernel, so the MS-GFEM eigenproblem has three zero eigenvalues there:
+//
+//     mpirun -np 4 ./ex7 -problem.elliptic true -problem.gamma 10 -prec.type tlschwarz -prec.coarse_space_type msgfem
+//         -prec.fine.variant restricted -prec.coarse_mode deflated -prec.fine.local_subdomains 4
+//         -prec.coarse_space.eigensolver.print_eigenvalues true -solver.verbosity 1
 //
 // The solution, the viscosity and the rank of each element are written to ex7.vtu.
 
@@ -376,16 +391,28 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   auto comm = make_communication(gfs);
   auto A = ddm::examples::assemble_jacobian(config, go, x0, comm);
   auto r = ddm::examples::assemble_residual(go, x0, *A);
+  const auto fields = dof_fields(gfs);
+  A->set_fields(fields);
+
+  // The block preconditioner is built from the preconditioning matrix P_gamma (see above), assembled with a second grid
+  // operator. All other preconditioners are built from K_gamma
+  std::shared_ptr<ddm::Mat<RF>> M = A;
+  if (config.get("prec.type", std::string()) == "block_triangular") {
+    LOP lop_prec(problem, gamma, true);
+    GO go_prec(gfs, cc, gfs, cc, lop_prec, MBE(19));
+    M = ddm::examples::assemble_jacobian(config, go_prec, x0, comm);
+    M->set_fields(fields);
+  }
 
   // The number of velocity and pressure dofs, each counted on its owner
-  const auto fields = dof_fields(gfs);
   std::array<long, 2> n_dofs{0, 0};
   for (std::size_t i = 0; i < fields.size(); ++i)
     if (comm->roots()[i].rank == comm->rank()) ++n_dofs[static_cast<std::size_t>(fields[i])];
   gv.comm().sum(n_dofs.data(), 2);
   logger::info("ex7: {} velocity dofs, {} pressure dofs, gamma {}", n_dofs[0], n_dofs[1], gamma);
 
-  // Fix the first pressure dof of rank 0 to zero. P0 dofs are not shared, so rank 0 is the only rank holding it.
+  // Fix the first pressure dof of rank 0 to zero (in K_gamma only). P0 dofs are not shared, so rank 0 is the only rank
+  // holding it.
   if (config.get("problem.pin_pressure", false)) {
     std::vector<ddm::Index> pinned;
     if (comm->rank() == 0) {
@@ -400,29 +427,21 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
 
   // Step 4: Solve with the preconditioner and solver of the options prec.* and solver.*: the whole system, or with
   // problem.elliptic only the velocity block A_gamma d_u = r_u, with d = (d_u, 0)
-  A->set_fields(fields);
   auto d = A->create_domain_vector();
   d = 0.0;
   if (config.get("problem.elliptic", false)) {
     const auto velocity = ddm::field_indices(*A, 0);
     const auto A_u = ddm::extract_block(*A, velocity);
     auto [d_u, r_u] = A_u->create_vectors();
-    {
-      const auto r_view = r.host_view(ddm::read);
-      auto r_u_view = r_u.host_view(ddm::write);
-      for (std::size_t k = 0; k < velocity.size(); ++k) r_u_view[k] = r_view[velocity[k]];
-    }
+    ddm::gather(r, velocity, r_u);
     d_u = 0.0;
     auto P = ddm::create_prec<RF>(config.sub("prec"), A_u);
     auto solver = ddm::create_solver<RF>(config.sub("solver"), A_u, P);
     solver->solve(r_u, d_u);
-
-    const auto d_u_view = d_u.host_view(ddm::read);
-    auto d_view = d.host_view(ddm::read_write);
-    for (std::size_t k = 0; k < velocity.size(); ++k) d_view[velocity[k]] = d_u_view[k];
+    ddm::scatter(d_u, velocity, d);
   }
   else {
-    auto P = ddm::create_prec<RF>(config.sub("prec"), A);
+    auto P = ddm::create_prec<RF>(config.sub("prec"), M);
     auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
     solver->solve(r, d);
   }
