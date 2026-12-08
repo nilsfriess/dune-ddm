@@ -6,6 +6,7 @@
 #include "ddm/mat/mat.hh"
 #include "ddm/region.hh"
 #include "ddm/vec/host_view.hh"
+#include "ddm/vec/vec.hh"
 
 #include <cstddef>
 #include <dune/common/parametertree.hh>
@@ -52,5 +53,25 @@ std::shared_ptr<Mat<T>> extract_block(const Mat<T>& A, std::vector<Index> indice
   const auto diag_view = diag.host_view(read);
   for (auto i : region.region_indices(A.zeroed_rows())) B->zero_rows(std::span(&i, 1), diag_view[i]);
   return B;
+}
+
+// x_block[k] = x[indices[k]], e.g. the part of a vector that belongs to a block (see extract_block())
+template <class T>
+void gather(const Vec<T>& x, std::span<const Index> indices, Vec<T>& x_block)
+{
+  DDM_CHECK(x_block.size() == std::ssize(indices), "gather: the block vector has size {}, but there are {} indices", x_block.size(), indices.size());
+  const auto x_view = x.host_view(read);
+  auto block_view = x_block.host_view(write);
+  for (std::size_t k = 0; k < indices.size(); ++k) block_view[k] = x_view[indices[k]];
+}
+
+// x[indices[k]] = x_block[k], the other entries of x are left as they are
+template <class T>
+void scatter(const Vec<T>& x_block, std::span<const Index> indices, Vec<T>& x)
+{
+  DDM_CHECK(x_block.size() == std::ssize(indices), "scatter: the block vector has size {}, but there are {} indices", x_block.size(), indices.size());
+  const auto block_view = x_block.host_view(read);
+  auto x_view = x.host_view(read_write);
+  for (std::size_t k = 0; k < indices.size(); ++k) x_view[indices[k]] = block_view[k];
 }
 } // namespace ddm

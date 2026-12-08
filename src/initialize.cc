@@ -3,6 +3,7 @@
 #include "ddm/impl/eigensolver/spectra.hh"
 #include "ddm/impl/mat/istlmat.hh"
 #include "ddm/impl/multivec/istlmultivec.hh"
+#include "ddm/impl/prec/block_triangular.hh"
 #include "ddm/impl/prec/ilu_istl.hh"
 #include "ddm/impl/prec/jacobiprec.hh"
 #include "ddm/impl/prec/noneprec.hh"
@@ -54,6 +55,7 @@ void register_all()
   });
   register_prec<T>("schwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<SchwarzPrec<T>>(config, std::move(A)); });
   register_prec<T>("tlschwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<TwoLevelSchwarzPrec<T>>(config, std::move(A)); });
+  register_prec<T>("block_triangular", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<BlockTriangularPrec<T>>(config, std::move(A)); });
 
   // Register solvers
   register_solver<T>(
