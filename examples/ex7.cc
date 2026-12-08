@@ -59,7 +59,14 @@
 //         -prec.fine.variant restricted -prec.coarse_mode deflated -prec.fine.local_subdomains 4
 //         -prec.coarse_space.eigensolver.print_eigenvalues true -solver.verbosity 1
 //
-// The solution, the viscosity and the rank of each element are written to ex7.vtu.
+// The options are read from the ini files in -config and the command line, see read_config() in run.hh.
+// examples/ini/ex7.ini solves the inclusions problem in parallel with the block preconditioner and MS-GFEM for the
+// velocity block:
+//
+//   mpirun -np 8 ./ex7 -config examples/ini/ex7.ini
+//
+// With output.json, the configuration, the iteration count and the timings of all ranks are written to that file. The
+// solution, the viscosity and the rank of each element are written to ex7.vtu (unless output.vtk is false).
 
 #include "examples/assembly.hh"
 #include "examples/pdelab_communication.hh"
@@ -80,7 +87,6 @@
 #include <dune/common/hybridutilities.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
-#include <dune/common/parametertreeparser.hh>
 #include <dune/common/rangeutilities.hh>
 #include <dune/geometry/referenceelements.hh>
 #include <dune/grid/common/partitionset.hh>
@@ -93,9 +99,12 @@
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
 #include <exception>
+#include <format>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -426,25 +435,37 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   }
 
   // Step 4: Solve with the preconditioner and solver of the options prec.* and solver.*: the whole system, or with
-  // problem.elliptic only the velocity block A_gamma d_u = r_u, with d = (d_u, 0)
+  // problem.elliptic only the velocity block A_gamma d_u = r_u, with d = (d_u, 0). Afterwards, compute the relative
+  // residual |b - S y| / |b| of the system S y = b that was solved (GMRES only knows the preconditioned residual)
   auto d = A->create_domain_vector();
   d = 0.0;
+  std::shared_ptr<ddm::Solver<RF>> solver;
+  double relative_residual = 0;
+  const auto solve = [&](std::shared_ptr<const ddm::Mat<RF>> S, std::shared_ptr<const ddm::Mat<RF>> S_prec, const ddm::Vec<RF>& b, ddm::Vec<RF>& y) {
+    {
+      ddm::examples::TimedPhase phase("setup");
+      solver = ddm::create_solver<RF>(config.sub("solver"), S, ddm::create_prec<RF>(config.sub("prec"), S_prec));
+    }
+    {
+      ddm::examples::TimedPhase phase("solve");
+      solver->solve(b, y);
+    }
+    auto residual = S->create_range_vector();
+    S->apply(y, residual);
+    residual -= b;
+    relative_residual = S->communication()->norm(residual) / S->communication()->norm(b);
+  };
   if (config.get("problem.elliptic", false)) {
     const auto velocity = ddm::field_indices(*A, 0);
     const auto A_u = ddm::extract_block(*A, velocity);
     auto [d_u, r_u] = A_u->create_vectors();
     ddm::gather(r, velocity, r_u);
     d_u = 0.0;
-    auto P = ddm::create_prec<RF>(config.sub("prec"), A_u);
-    auto solver = ddm::create_solver<RF>(config.sub("solver"), A_u, P);
-    solver->solve(r_u, d_u);
+    solve(A_u, A_u, r_u, d_u);
     ddm::scatter(d_u, velocity, d);
   }
-  else {
-    auto P = ddm::create_prec<RF>(config.sub("prec"), M);
-    auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
-    solver->solve(r, d);
-  }
+  else solve(A, M, r, d);
+  logger::info("ex7: {} iterations, relative residual {:.3e}", solver->last_result().iterations, relative_residual);
 
   X x = x0;
   {
@@ -524,9 +545,20 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
     viscosity[is.index(e)] = problem.mu(e);
   }
   gv.comm().sum(sums.data(), 4);
-  if (problem.manufactured()) logger::info("ex7: L2 errors: velocity {:.6e}, pressure {:.6e}", std::sqrt(sums[0]), std::sqrt(sums[1]));
-  else logger::info("ex7: mean vertical velocity of the inclusions {:.6e}", sums[2] / sums[3]);
+  std::vector<std::pair<std::string, std::string>> results{
+      {"velocity dofs", std::to_string(n_dofs[0])}, {"pressure dofs", std::to_string(n_dofs[1])}, {"relative residual", std::format("{:.6e}", relative_residual)}};
+  if (problem.manufactured()) {
+    logger::info("ex7: L2 errors: velocity {:.6e}, pressure {:.6e}", std::sqrt(sums[0]), std::sqrt(sums[1]));
+    results.emplace_back("velocity error", std::format("{:.6e}", std::sqrt(sums[0])));
+    results.emplace_back("pressure error", std::format("{:.6e}", std::sqrt(sums[1])));
+  }
+  else {
+    logger::info("ex7: mean vertical velocity of the inclusions {:.6e}", sums[2] / sums[3]);
+    results.emplace_back("mean vertical velocity", std::format("{:.6e}", sums[2] / sums[3]));
+  }
+  ddm::examples::write_results(config, *solver, results);
 
+  if (!config.get("output.vtk", true)) return;
   Dune::VTKWriter writer(gv);
   writer.addVertexData(velocity, "velocity", dim);
   writer.addCellData(pressure, "pressure");
@@ -541,9 +573,7 @@ int main(int argc, char** argv)
 {
   try {
     const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    Dune::ParameterTree config;
-    Dune::ParameterTreeParser::readOptions(argc, argv, config);
-
+    const auto config = ddm::examples::read_config(argc, argv);
     run(config, helper);
 
     // Show the time that each part of the library used
