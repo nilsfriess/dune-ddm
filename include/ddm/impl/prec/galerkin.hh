@@ -44,8 +44,7 @@ struct CoarseRows {
   std::vector<RowBlock> blocks; ///< one per block of the coarse space
 };
 
-// Tags for the messages of neighbour_basis(), distinct from the ones the exchanges of a Communication use
-inline constexpr int neighbour_info_tag = 110;
+// Tag for the messages of neighbour_basis(), distinct from the ones the exchanges of a Communication use
 inline constexpr int neighbour_data_tag = 111;
 
 // The basis of a neighbouring rank, on the indices it shares with us
@@ -134,55 +133,43 @@ std::unique_ptr<MultiVec<T>> basis_rows(const CoarseSpace<T>& cs, std::span<cons
   return result;
 }
 
-/** Returns the bases of our neighbours on the indices they share with us, i.e. R_ij V_j for every neighbour j. Also
- *  determines where the basis of each rank starts in the global numbering of the coarse basis. Collective.
+/** Returns the bases of our neighbours on the indices they share with us, i.e. R_ij V_j for every neighbour j, and the
+ *  global number of the first basis vector of us and of every neighbour, taken from numbering (see number_blocks()).
+ *  Collective.
  */
 template <class T>
-NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
+NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs, const BlockNumbering& numbering)
 {
   const auto& comm = *cs.overlap->comm;
   const auto& pattern = comm.communication_pattern();
   const auto& shared = pattern.reduction_indices();
   MPI_Comm mpi_comm = pattern.communicator();
-  const int rank = comm.rank();
 
-  // The number of basis vectors and the global number of the first one, for us and every neighbour
-  struct Info {
-    Index m;
-    Index global_offset;
+  // The global number of the first basis vector of a rank; for rank + 1, the one after its last basis vector
+  const auto first_vector = [&](int rank) {
+    return numbering.first_vector(numbering.first_block(rank));
   };
-  Info mine{cs.size(), 0};
-  MPI_Exscan(&mine.m, &mine.global_offset, 1, Dune::MPITraits<Index>::getType(), MPI_SUM, mpi_comm);
-  if (rank == 0) mine.global_offset = 0; // MPI_Exscan leaves the result on rank 0 undefined
-
-  std::map<int, Info> infos;
-  std::vector<MPI_Request> reqs;
-  for (const auto& [peer, _] : shared) {
-    MPI_Irecv(&infos[peer], sizeof(Info), MPI_BYTE, peer, neighbour_info_tag, mpi_comm, &reqs.emplace_back());
-    MPI_Isend(&mine, sizeof(Info), MPI_BYTE, peer, neighbour_info_tag, mpi_comm, &reqs.emplace_back());
-  }
-  MPI_Waitall(static_cast<int>(reqs.size()), reqs.data(), MPI_STATUSES_IGNORE);
-  reqs.clear();
 
   // Send the rows of our basis each neighbour shares with us, receive the rows of their bases we share with them. The
   // buffers live on the backend of the basis, the messages go through host views of them.
   // TODO(20261126-093234): Exchange the neighbour basis without going through host views
   NeighbourBasis<T> result;
-  result.global_offset = mine.global_offset;
+  result.global_offset = first_vector(comm.rank());
   std::map<int, std::unique_ptr<MultiVec<T>>> send;
   for (const auto& [peer, indices] : shared) {
     const std::vector<Index> send_idx(indices.send_idx.begin(), indices.send_idx.end());
     send[peer] = basis_rows(cs, send_idx);
 
     auto& nb = result.peers[peer];
-    nb.m = infos.at(peer).m;
-    nb.global_offset = infos.at(peer).global_offset;
+    nb.global_offset = first_vector(peer);
+    nb.m = first_vector(peer + 1) - nb.global_offset;
     nb.indices.assign(indices.recv_idx.begin(), indices.recv_idx.end());
     nb.rows = cs.blocks[0].vectors->create_multivector(std::ssize(nb.indices), nb.m);
   }
 
   {
     const auto mpi_type = Dune::MPITraits<T>::getType();
+    std::vector<MPI_Request> reqs;
     std::vector<MultiVecHostView<const T>> send_views;
     std::vector<MultiVecHostView<T>> recv_views;
     for (auto& [peer, nb] : result.peers) {
@@ -217,7 +204,7 @@ template <class T>
 CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, const CoarseSpace<T>& cs)
 {
   DDM_CHECK(A_blocks.size() == cs.blocks.size(), "coarse_matrix_rows: {} matrices for {} blocks", A_blocks.size(), cs.blocks.size());
-  const auto neighbours = neighbour_basis(cs);
+  const auto neighbours = neighbour_basis(cs, number_blocks(cs));
 
   // The global number of the first vector of each of our blocks
   std::vector<Index> block_offset(cs.blocks.size());
