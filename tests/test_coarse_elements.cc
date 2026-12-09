@@ -1,17 +1,22 @@
-// Tests of the coarse elements of the multilevel methods: the global numbering of the blocks of a coarse space. Run on
-// 1, 2 and 4 ranks.
+// Tests of the coarse elements of the multilevel methods: the global numbering of the blocks of a coarse space and the
+// keys of the elements. Run on 1, 2 and 4 ranks.
 
+#include "ddm/coarse_elements.hh"
 #include "ddm/coarse_space.hh"
 #include "ddm/impl/multivec/istlmultivec.hh"
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
 #include "laplacian.hh"
 
+#include <algorithm>
+#include <cstddef>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/test/testsuite.hh>
 #include <format>
 #include <memory>
 #include <mpi.h>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -91,6 +96,67 @@ TestSuite test_block_numbering(const Laplacian& L)
       t.check(numbering.owner(b) == r, std::format("rank {}: block {} belongs to rank {}, but owner() says {}", rank, b, r, numbering.owner(b)));
   return t;
 }
+/* element_keys() for the coarse space cs of case c, against a reference that does not use the neighbour basis: for
+ * every block b, an indicator that is 1 where b has a nonzero basis vector on the rank of b and 0 elsewhere, summed over
+ * all ranks with Communication::reduce(). The reference key of an element is the set of blocks whose indicator is
+ * nonzero at one of its dofs. Also checks that the keys are distinct and sorted, and that some key has several blocks
+ * if there are several blocks. Collective
+ */
+TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A, const CoarseSpaceCase& c, const CoarseSpace<double>& cs, int overlap, int local_subdomains)
+{
+  TestSuite t(std::format("element keys, {}, overlap {}, {} local subdomains", c.name, overlap, local_subdomains));
+  const int rank = mpi_rank();
+  const auto numbering = number_blocks(cs);
+  const auto keys = element_keys(A, cs, numbering, detail::neighbour_basis(cs, numbering));
+
+  // The reference: the blocks that are nonzero at each index of the overlapping index set
+  std::vector<std::vector<Index>> blocks_at(cs.overlap->layer.size());
+  for (Index b = 0; b < numbering.block_offsets.back(); ++b) {
+    auto indicator = fine.A_full->create_range_vector();
+    indicator = 0.0;
+    if (numbering.owner(b) == rank) {
+      const auto& block = cs.blocks[b - numbering.first_block(rank)];
+      const auto& V = *block.vectors;
+      const auto V_view = std::as_const(V).host_view(ddm::read);
+      auto view = indicator.host_view(ddm::read_write);
+      for (Index r = 0; r < V.rows(); ++r)
+        for (Index col = 0; col < V.cols(); ++col)
+          if (V_view(r, col) != 0.0) view[block.covers_all() ? r : block.indices[r]] = 1;
+    }
+    cs.overlap->comm->reduce(indicator);
+    const auto view = std::as_const(indicator).host_view(ddm::read);
+    for (std::size_t i = 0; i < blocks_at.size(); ++i)
+      if (view[i] != 0.0) blocks_at[i].push_back(b);
+  }
+
+  const auto& elements = *A.element_blocks();
+  t.require(keys.key_of.size() == elements.size(), std::format("rank {}: {} keys for {} elements", rank, keys.key_of.size(), elements.size()));
+  int wrong = 0;
+  std::string first_wrong;
+  for (std::size_t e = 0; e < elements.size(); ++e) {
+    std::vector<Index> expected;
+    for (auto d : elements.dofs(e)) expected.insert(expected.end(), blocks_at[d].begin(), blocks_at[d].end());
+    std::ranges::sort(expected);
+    expected.erase(std::ranges::unique(expected).begin(), expected.end());
+
+    const auto k = keys.key_of[e];
+    const auto key = k < 0 ? std::vector<Index>{} : keys.keys.at(k);
+    if (key != expected && wrong++ == 0) first_wrong = std::format("element {} has the key {}, expected {}", e, logger::join(key), logger::join(expected));
+  }
+  t.check(wrong == 0, std::format("rank {}: {} of {} elements have a wrong key, e.g. {}", rank, wrong, elements.size(), first_wrong));
+
+  auto sorted_keys = keys.keys;
+  std::ranges::sort(sorted_keys);
+  t.check(std::ranges::adjacent_find(sorted_keys) == sorted_keys.end(), std::format("rank {}: a key appears twice", rank));
+  t.check(std::ranges::all_of(keys.keys, [](const auto& key) { return !key.empty() && std::ranges::is_sorted(key); }), std::format("rank {}: a key is empty or not sorted", rank));
+
+  // Guards against a test that passes because every key is a single block
+  long longest = 0;
+  for (const auto& key : keys.keys) longest = std::max<long>(longest, std::ssize(key));
+  MPI_Allreduce(MPI_IN_PLACE, &longest, 1, MPI_LONG, MPI_MAX, MPI_COMM_WORLD);
+  t.check(numbering.block_offsets.back() == 1 || longest >= 2, std::format("rank {}: there are several blocks, but every key has a single one", rank));
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -101,5 +167,16 @@ int main(int argc, char** argv)
 
   const auto L = laplacian(16);
   t.subTest(test_block_numbering(L));
+
+  for (int overlap : {1, 2})
+    for (int local_subdomains : {1, 3}) {
+      const auto prec = schwarz(L.A, overlap, local_subdomains);
+      const auto fine = fine_level(*prec);
+      for (const auto& c : coarse_space_cases) {
+        // One rank with one local subdomain has no overlap, so there is no boundary for the harmonic functions
+        if (c.harmonic() && mpi_size() == 1 && local_subdomains == 1) continue;
+        t.subTest(test_element_keys(fine, *L.A, c, *coarse_space(c, fine, L.A), overlap, local_subdomains));
+      }
+    }
   return t.exit();
 }
