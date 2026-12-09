@@ -18,12 +18,14 @@
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
+#include "ddm/mat/assembly.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/multivec/multivec.hh"
 #include "ddm/vec/host_view.hh"
 
 #include <algorithm>
 #include <cstddef>
+#include <dune/common/math.hh>
 #include <map>
 #include <utility>
 #include <vector>
@@ -136,6 +138,82 @@ ElementKeys element_keys(const Mat<T>& A, const detail::NonzeroRows<T>& rows)
     if (inserted) result.keys.push_back(key);
     result.key_of.push_back(it->second);
   }
+  return result;
+}
+
+/** The coarse elements of A for the coarse space cs (see the top of this file), with rows = nonzero_rows(cs,
+ *  neighbour_basis(cs)) and keys = element_keys(A, rows). There is one dense block per key K, on the global numbers of
+ *  the vectors of the blocks in K (see BlockNumbering), in the order of the blocks in K. It is the sum of
+ *
+ *    (R_e W_K)^H A_e (R_e W_K)
+ *
+ *  over the element blocks A_e of A with key K, where R_e W_K are the vectors of the blocks in K at the dofs of e.
+ *  Elements without a key are left out.
+ *
+ *  Only our elements are summed: other ranks can have elements with the same key, and their coarse elements have to be
+ *  added to get the whole coarse element of the key. Not collective.
+ */
+template <class T>
+ElementBlocks<T> coarse_elements(const Mat<T>& A, const CoarseSpace<T>& cs, const detail::NonzeroRows<T>& rows, const ElementKeys& keys)
+{
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "project")};
+  const auto* elements = A.element_blocks();
+  DDM_CHECK(elements != nullptr, "coarse_elements: the matrix was not assembled with -record_values enabled");
+  DDM_CHECK(keys.key_of.size() == elements->size(), "coarse_elements: {} keys for {} element blocks", keys.key_of.size(), elements->size());
+  const auto& numbering = cs.numbering();
+
+  // The coarse element of each key: the global numbers of its vectors, the first column of each block of the key (in
+  // the order of the key) and the values (column-major)
+  struct CoarseElement {
+    std::vector<Index> dofs;
+    std::vector<Index> first_col;
+    std::vector<T> values;
+  };
+  std::vector<CoarseElement> coarse(keys.keys.size());
+  for (std::size_t k = 0; k < keys.keys.size(); ++k) {
+    auto& C = coarse[k];
+    for (auto b : keys.keys[k]) {
+      C.first_col.push_back(std::ssize(C.dofs));
+      for (Index v = 0; v < numbering.n_vectors(b); ++v) C.dofs.push_back(numbering.first_vector(b) + v);
+    }
+    C.values.assign(C.dofs.size() * C.dofs.size(), T{0});
+  }
+
+  std::vector<T> RW;  // R_e W_K, n x m, column-major
+  std::vector<T> ARW; // A_e R_e W_K, n x m, column-major
+  for (std::size_t e = 0; e < elements->size(); ++e) {
+    const auto k = keys.key_of[e];
+    if (k < 0) continue;
+    const auto& key = keys.keys[k];
+    auto& C = coarse[k];
+    const auto dofs = elements->dofs(e);
+    const auto A_e = elements->values(e); // column-major
+    const auto n = std::ssize(dofs);
+    const auto m = std::ssize(C.dofs);
+
+    // Row p of R_e W_K holds the vectors of the blocks of K at dof p, zero for the blocks that vanish there
+    RW.assign(n * m, T{0});
+    for (Index p = 0; p < n; ++p)
+      for (const auto& entry : rows.at[dofs[p]]) {
+        const auto first = C.first_col[std::ranges::lower_bound(key, entry.block) - key.begin()];
+        for (Index v = 0; v < numbering.n_vectors(entry.block); ++v) RW[(first + v) * n + p] = rows.values[entry.offset + v];
+      }
+
+    ARW.assign(n * m, T{0});
+    for (Index c = 0; c < m; ++c)
+      for (Index q = 0; q < n; ++q)
+        for (Index p = 0; p < n; ++p) ARW[c * n + p] += A_e[q * n + p] * RW[c * n + q];
+
+    for (Index c2 = 0; c2 < m; ++c2)
+      for (Index c1 = 0; c1 < m; ++c1) {
+        T sum{0};
+        for (Index p = 0; p < n; ++p) sum += Dune::conjugateComplex(RW[c1 * n + p]) * ARW[c2 * n + p];
+        C.values[c2 * m + c1] += sum;
+      }
+  }
+
+  ElementBlocks<T> result;
+  for (const auto& C : coarse) result.add(C.dofs, C.values);
   return result;
 }
 } // namespace ddm

@@ -109,7 +109,7 @@ void register_events()
   for (const auto* event : {"coarse space", "apply"}) logger.registerOrGetEvent("Two-level Schwarz", event);
   for (const auto* event : {"setup", "apply", "coarse solve"}) logger.registerOrGetEvent("Coarse correction", event);
   for (const auto* event : {"exchange", "matrix"}) logger.registerOrGetEvent("Neumann", event);
-  for (const auto* event : {"basis rows", "keys"}) logger.registerOrGetEvent("Coarse elements", event);
+  for (const auto* event : {"basis rows", "keys", "project"}) logger.registerOrGetEvent("Coarse elements", event);
   for (const auto* event : {"solve"}) logger.registerOrGetEvent("Eigensolver", event);
   for (const auto* event : {"operator", "orthonormalize", "restart"}) logger.registerOrGetEvent("Lanczos", event);
   for (const auto* event : {"project", "project transposed"}) logger.registerOrGetEvent("Harmonic space", event);

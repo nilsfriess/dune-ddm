@@ -1,5 +1,5 @@
-// Tests of the coarse elements of the multilevel methods: the global numbering of the blocks of a coarse space and the
-// keys of the elements. Run on 1, 2 and 4 ranks.
+// Tests of the coarse elements of the multilevel methods: the global numbering of the blocks of a coarse space, the
+// keys of the elements and the coarse elements. Run on 1, 2 and 4 ranks.
 
 #include "ddm/coarse_elements.hh"
 #include "ddm/coarse_space.hh"
@@ -9,6 +9,7 @@
 #include "laplacian.hh"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/test/testsuite.hh>
@@ -157,6 +158,69 @@ TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A,
   t.check(numbering.block_offsets.back() == 1 || longest >= 2, std::format("rank {}: there are several blocks, but every key has a single one", rank));
   return t;
 }
+/* The coarse elements of the coarse space cs of case c add up to the coarse matrix A_0 = P^H A P of
+ * coarse_matrix_rows(). Both are assembled as dense matrices on all ranks. This needs the basis to vanish at the
+ * Dirichlet dofs (A has unit rows there, its element blocks do not), which is checked as well. Collective
+ */
+TestSuite test_coarse_elements_sum_to_coarse_matrix(const FineLevel<double>& fine, const Mat<double>& A, const CoarseSpaceCase& c, const CoarseSpace<double>& cs, int overlap, int local_subdomains)
+{
+  TestSuite t(std::format("coarse elements sum to the coarse matrix, {}, overlap {}, {} local subdomains", c.name, overlap, local_subdomains));
+  const int rank = mpi_rank();
+
+  const auto dirichlet = detail::overlapping_dirichlet_dofs(A, *fine.A_full, *cs.overlap());
+  double at_dirichlet = 0;
+  for (const auto& block : cs.blocks()) {
+    const auto& W = *block.vectors;
+    const auto view = W.host_view(ddm::read);
+    for (Index r = 0; r < W.rows(); ++r)
+      if (std::ranges::binary_search(dirichlet, block.index(r)))
+        for (Index col = 0; col < W.cols(); ++col) at_dirichlet = std::max(at_dirichlet, std::abs(view(r, col)));
+  }
+  t.check(at_dirichlet == 0, std::format("rank {}: the basis is up to {} at the Dirichlet dofs, not zero", rank, at_dirichlet));
+
+  // Dense n x n matrices, row-major
+  const auto n = cs.numbering().vector_offsets.back();
+  std::vector<double> from_elements(n * n, 0);
+  std::vector<double> from_rows(n * n, 0);
+
+  const auto rows = detail::nonzero_rows(cs, detail::neighbour_basis(cs));
+  const auto keys = element_keys(A, rows);
+  const auto elements = coarse_elements(A, cs, rows, keys);
+  t.check(elements.size() == keys.keys.size(), std::format("rank {}: {} coarse elements for {} keys", rank, elements.size(), keys.keys.size()));
+  for (std::size_t b = 0; b < elements.size(); ++b) {
+    const auto dofs = elements.dofs(b);
+    const auto values = elements.values(b); // column-major
+    const auto m = dofs.size();
+    for (std::size_t q = 0; q < m; ++q)
+      for (std::size_t p = 0; p < m; ++p) from_elements[dofs[p] * n + dofs[q]] += values[q * m + p];
+  }
+
+  // The matrix of every block, as in TwoLevelSchwarzPrec
+  std::vector<const LocalMat<double>*> A_blocks;
+  if (cs.blocks().size() == 1 && cs.blocks()[0].covers_all()) A_blocks.push_back(fine.A_full.get());
+  else
+    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
+  const auto coarse_rows = detail::coarse_matrix_rows<double>(A_blocks, cs);
+  auto row = coarse_rows.first_row;
+  for (const auto& row_block : coarse_rows.blocks) {
+    const auto& V = *row_block.values;
+    const auto view = V.host_view(ddm::read);
+    for (Index r = 0; r < V.rows(); ++r, ++row)
+      for (Index col = 0; col < V.cols(); ++col) from_rows[row * n + row_block.cols[col]] = view(r, col);
+  }
+
+  MPI_Allreduce(MPI_IN_PLACE, from_elements.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, from_rows.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  double difference = 0;
+  double size = 0;
+  for (std::size_t k = 0; k < from_rows.size(); ++k) {
+    difference = std::max(difference, std::abs(from_elements[k] - from_rows[k]));
+    size = std::max(size, std::abs(from_rows[k]));
+  }
+  t.check(size > 0, std::format("rank {}: the coarse matrix is zero", rank));
+  t.check(difference <= 1e-12 * size, std::format("rank {}: the coarse elements differ from the {}x{} coarse matrix by up to {}, its largest entry is {}", rank, n, n, difference, size));
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -175,7 +239,9 @@ int main(int argc, char** argv)
       for (const auto& c : coarse_space_cases) {
         // One rank with one local subdomain has no overlap, so there is no boundary for the harmonic functions
         if (c.harmonic() && mpi_size() == 1 && local_subdomains == 1) continue;
-        t.subTest(test_element_keys(fine, *L.A, c, *coarse_space(c, fine, L.A), overlap, local_subdomains));
+        const auto cs = coarse_space(c, fine, L.A);
+        t.subTest(test_element_keys(fine, *L.A, c, *cs, overlap, local_subdomains));
+        t.subTest(test_coarse_elements_sum_to_coarse_matrix(fine, *L.A, c, *cs, overlap, local_subdomains));
       }
     }
   return t.exit();
