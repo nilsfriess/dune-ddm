@@ -16,8 +16,9 @@ namespace ddm {
  *
  * The pattern is built from a roots array (one entry per entry of the local vector) that describes,
  * for every locally stored index, on which rank it is owned and which global id it carries. From
- * that it derives, for the broadcast (owner -> copies) and for the reduction (all holders <-> all
- * holders) operation, the list of local indices exchanged with each neighbour.
+ * that it derives, for the broadcast (owner -> copies), the reverse broadcast (copies -> owner) and
+ * the reduction (all holders <-> all holders) operation, the list of local indices exchanged with
+ * each neighbour.
  */
 class CommunicationPattern {
 public:
@@ -47,6 +48,9 @@ public:
     build_broadcast_plan(roots, gid_to_local); // this must go first because the reduction plan uses the broadcast plan
     build_reduction_plan(roots, gid_to_local);
 
+    // The reverse broadcast sends what the broadcast receives and receives what it sends
+    for (const auto& [peer, idxs] : broadcast_idxs) reverse_broadcast_idxs[peer] = {.send_idx = idxs.recv_idx, .recv_idx = idxs.send_idx};
+
     // The identify_neighbours function above only identifies neighbours that have a copy <-> owner
     // relation. The reduction plan also identifies those having a copy <-> copy relation and we should
     // report those as our "actual" neighbours.
@@ -61,6 +65,9 @@ public:
 
   /// Indices of the broadcast (owner -> copies) operation.
   const IndexMap& broadcast_indices() const { return broadcast_idxs; }
+
+  /// Indices of the reverse broadcast (copies -> owner): those of the broadcast, with send and receive swapped.
+  const IndexMap& reverse_broadcast_indices() const { return reverse_broadcast_idxs; }
 
   /// Indices of the reduction (all holders <-> all holders) operation.
   const IndexMap& reduction_indices() const { return reduction_idxs; }
@@ -282,7 +289,8 @@ private:
     }
   }
 
-  IndexMap broadcast_idxs; ///< Indices to communicate from owners to copies (= roots to leaves)
+  IndexMap broadcast_idxs;         ///< Indices to communicate from owners to copies (= roots to leaves)
+  IndexMap reverse_broadcast_idxs; ///< Indices to communicate from copies to owners (= leaves to roots)
   IndexMap reduction_idxs; ///< Indices to communicate between all holders of a shared index
 
   MPI_Comm comm{};

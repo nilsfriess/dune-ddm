@@ -29,15 +29,23 @@
 #include <vector>
 
 namespace ddm {
+/** The direction of Communication::broadcast():
+ *  - forward: from the owner of every index to all ranks holding copies of it
+ *  - reverse: from the copies of every index to its owner, which combines the values it receives with its own (see
+ *             Communication::broadcast()). The copies keep their values.
+ */
+enum class Direction : std::uint8_t { forward, reverse };
+
 namespace detail {
 
-/// Which of a CommunicationPattern's two plans an exchange runs on.
+/// Which of a CommunicationPattern's plans an exchange runs on.
 enum class PlanKind : std::uint8_t {
   Broadcast,
+  ReverseBroadcast,
   Reduction,
 };
 
-/** The state of one kind of exchange (broadcast or reduction) for one backend and element type:
+/** The state of one kind of exchange (broadcast, reverse broadcast or reduction) for one backend and element type:
  *  the exchange plan holding the message buffers, and the requests of an ongoing exchange.
  *
  *  The plan is created by the vector passed to the first begin(), so that the buffers live in the
@@ -117,13 +125,14 @@ struct ExchangerBase {
   virtual void finish(PlanKind plan) noexcept = 0;
 };
 
-/// The broadcast and reduction exchanges for one element_type
+/// The broadcast (in both directions) and reduction exchanges for one element_type
 template <class T>
 class Exchanger : public ExchangerBase {
 public:
   explicit Exchanger(std::shared_ptr<const CommunicationPattern> pattern_)
       : pattern(std::move(pattern_))
       , broadcast_state(pattern->broadcast_indices())
+      , reverse_broadcast_state(pattern->reverse_broadcast_indices())
       , reduction_state(pattern->reduction_indices())
       , broadcast_begin_event{Logger::get().registerOrGetEvent("Communication", "broadcast begin")}
       , broadcast_wait_event{Logger::get().registerOrGetEvent("Communication", "broadcast wait")}
@@ -136,13 +145,17 @@ public:
   {
     // An Exchange keeps its exchanger alive until it has been waited for, so getting here with an
     // exchange still in flight means one was started without an Exchange to complete it.
-    if (broadcast_state.busy() or reduction_state.busy()) logger::error("Communication was destroyed while an exchange was in flight");
+    if (broadcast_state.busy() or reverse_broadcast_state.busy() or reduction_state.busy()) logger::error("Communication was destroyed while an exchange was in flight");
   }
 
-  void broadcast_begin(Vec<T>& v)
+  // Only one broadcast may be in flight, in either direction: all exchanges use the same message tag, so the messages
+  // of a forward and a reverse broadcast in flight at the same time could be matched with each other
+  void broadcast_begin(Vec<T>& v, Direction direction, ReductionOperation op)
   {
     Logger::ScopedLog sl{broadcast_begin_event};
-    broadcast_state.begin(pattern->communicator(), v, ReductionOperation::None);
+    if (broadcast_state.busy() or reverse_broadcast_state.busy()) DUNE_THROW(Dune::InvalidStateException, "a broadcast on this communication is still in flight");
+    auto& state = direction == Direction::forward ? broadcast_state : reverse_broadcast_state;
+    state.begin(pattern->communicator(), v, op);
   }
 
   void reduce_begin(Vec<T>& v, ReductionOperation op)
@@ -170,13 +183,16 @@ public:
   {
     // This is where the exchange actually costs time: begin() only posts the messages, the
     // MPI_Waitall and the unpacking happen here.
-    Logger::ScopedLog sl{plan == PlanKind::Broadcast ? broadcast_wait_event : reduce_wait_event};
+    Logger::ScopedLog sl{plan == PlanKind::Reduction ? reduce_wait_event : broadcast_wait_event};
 
     // There is nobody to report a failure to: we are on the way out of ~Exchange(). MPI's default
     // error handler aborts rather than returns, so in practice this catches Backend::sync().
     try {
-      if (plan == PlanKind::Broadcast) broadcast_state.end();
-      else reduction_state.end();
+      switch (plan) {
+        case PlanKind::Broadcast: broadcast_state.end(); break;
+        case PlanKind::ReverseBroadcast: reverse_broadcast_state.end(); break;
+        case PlanKind::Reduction: reduction_state.end(); break;
+      }
     }
     catch (const std::exception& e) {
       logger::error("failed to complete an exchange: {}", e.what());
@@ -189,6 +205,7 @@ public:
 private:
   std::shared_ptr<const CommunicationPattern> pattern;
   ExchangeState<T> broadcast_state;
+  ExchangeState<T> reverse_broadcast_state;
   ExchangeState<T> reduction_state;
 
   std::optional<Vec<T>> mask;   ///< 1 at the owned indices, 0 elsewhere
@@ -269,7 +286,8 @@ private:
  * @brief Exchange of data between the owners ("roots") and the copies ("leaves") of an index.
  *
  * A Communication broadcasts the values of all indices from their owners to all ranks holding
- * copies of them, and reduces the values of shared indices across all their holders.
+ * copies of them (or in reverse, from the copies to the owners), and reduces the values of shared
+ * indices across all their holders.
  *
  * The class is not templated on a vector type: it holds the (vector-agnostic) CommunicationPattern
  * and creates, on demand, one exchanger per backend and element type it is used with. A single
@@ -332,21 +350,25 @@ public:
   Communication(Communication&&) = default;
   Communication& operator=(Communication&&) = default;
 
-  /** Broadcasts the values of all indices from their owners to all ranks holding copies of them.
+  /** Broadcasts the values of all indices from their owners to all ranks holding copies of them
+   *  (forward), or from the copies to the owners (reverse). The receiving side combines the values
+   *  it receives with its own with \p op: None (the default) replaces them, Addition adds them. In
+   *  reverse, an owner receives one value from every copy, so with None it keeps one of them, which
+   *  only makes sense if all copies hold the same value.
    *
    *  Returns a handle to the started exchange: call wait() on it once the values are needed, or
    *  discard it to make the call blocking. v must stay valid and must not be reallocated until the
    *  exchange has been waited for.
    *
-   *  Throws if another broadcast on this Communication is still in flight.
+   *  Throws if another broadcast on this Communication, in either direction, is still in flight.
    */
   template <class T>
-  Exchange broadcast(Vec<T>& v) const
+  Exchange broadcast(Vec<T>& v, Direction direction = Direction::forward, ReductionOperation op = ReductionOperation::None) const
   {
     check_size(v, "broadcast()");
     auto exchanger = exchanger_for(v);
-    exchanger->broadcast_begin(v);
-    return {std::move(exchanger), detail::PlanKind::Broadcast};
+    exchanger->broadcast_begin(v, direction, op);
+    return {std::move(exchanger), direction == Direction::forward ? detail::PlanKind::Broadcast : detail::PlanKind::ReverseBroadcast};
   }
 
   /** Reduces the values of shared indices across all their holders: the values at all shared
