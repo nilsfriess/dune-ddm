@@ -110,12 +110,12 @@ TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A,
   const auto keys = element_keys(A, cs, numbering, detail::neighbour_basis(cs, numbering));
 
   // The reference: the blocks that are nonzero at each index of the overlapping index set
-  std::vector<std::vector<Index>> blocks_at(cs.overlap->layer.size());
+  std::vector<std::vector<Index>> blocks_at(cs.overlap()->layer.size());
   for (Index b = 0; b < numbering.block_offsets.back(); ++b) {
     auto indicator = fine.A_full->create_range_vector();
     indicator = 0.0;
     if (numbering.owner(b) == rank) {
-      const auto& block = cs.blocks[b - numbering.first_block(rank)];
+      const auto& block = cs.blocks()[b - numbering.first_block(rank)];
       const auto& V = *block.vectors;
       const auto V_view = std::as_const(V).host_view(ddm::read);
       auto view = indicator.host_view(ddm::read_write);
@@ -123,7 +123,7 @@ TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A,
         for (Index col = 0; col < V.cols(); ++col)
           if (V_view(r, col) != 0.0) view[block.index(r)] = 1;
     }
-    cs.overlap->comm->reduce(indicator);
+    cs.overlap()->comm->reduce(indicator);
     const auto view = std::as_const(indicator).host_view(ddm::read);
     for (std::size_t i = 0; i < blocks_at.size(); ++i)
       if (view[i] != 0.0) blocks_at[i].push_back(b);

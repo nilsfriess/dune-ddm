@@ -121,11 +121,11 @@ void copy_rows(const MultiVec<T>& src, std::span<const Index> src_rows, MultiVec
 template <class T>
 std::unique_ptr<MultiVec<T>> basis_rows(const CoarseSpace<T>& cs, std::span<const Index> idx)
 {
-  auto result = cs.blocks[0].vectors->create_multivector(std::ssize(idx), cs.size());
+  auto result = cs.blocks()[0].vectors->create_multivector(std::ssize(idx), cs.size());
   std::vector<Index> block_rows;
   std::vector<Index> positions;
   Index first_col = 0;
-  for (const auto& block : cs.blocks) {
+  for (const auto& block : cs.blocks()) {
     find_in_block<T>(block, idx, block_rows, positions);
     copy_rows(*block.vectors, block_rows, *result, positions, first_col);
     first_col += block.vectors->cols();
@@ -140,7 +140,7 @@ std::unique_ptr<MultiVec<T>> basis_rows(const CoarseSpace<T>& cs, std::span<cons
 template <class T>
 NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs, const BlockNumbering& numbering)
 {
-  const auto& comm = *cs.overlap->comm;
+  const auto& comm = *cs.overlap()->comm;
   const auto& pattern = comm.communication_pattern();
   const auto& shared = pattern.reduction_indices();
   MPI_Comm mpi_comm = pattern.communicator();
@@ -164,7 +164,7 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs, const BlockNumbering
     nb.global_offset = first_vector(peer);
     nb.m = first_vector(peer + 1) - nb.global_offset;
     nb.indices.assign(indices.recv_idx.begin(), indices.recv_idx.end());
-    nb.rows = cs.blocks[0].vectors->create_multivector(std::ssize(nb.indices), nb.m);
+    nb.rows = cs.blocks()[0].vectors->create_multivector(std::ssize(nb.indices), nb.m);
   }
 
   {
@@ -203,15 +203,15 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs, const BlockNumbering
 template <class T>
 CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, const CoarseSpace<T>& cs)
 {
-  DDM_CHECK(A_blocks.size() == cs.blocks.size(), "coarse_matrix_rows: {} matrices for {} blocks", A_blocks.size(), cs.blocks.size());
+  DDM_CHECK(A_blocks.size() == cs.blocks().size(), "coarse_matrix_rows: {} matrices for {} blocks", A_blocks.size(), cs.blocks().size());
   const auto neighbours = neighbour_basis(cs, number_blocks(cs));
 
   // The global number of the first vector of each of our blocks
-  std::vector<Index> block_offset(cs.blocks.size());
+  std::vector<Index> block_offset(cs.blocks().size());
   Index offset = neighbours.global_offset;
-  for (std::size_t k = 0; k < cs.blocks.size(); ++k) {
+  for (std::size_t k = 0; k < cs.blocks().size(); ++k) {
     block_offset[k] = offset;
-    offset += cs.blocks[k].vectors->cols();
+    offset += cs.blocks()[k].vectors->cols();
   }
 
   // A group of basis vectors that can couple with block j: src holds the vectors, rows src_rows of src are the rows
@@ -225,8 +225,8 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
 
   CoarseRows<T> rows;
   rows.first_row = neighbours.global_offset;
-  for (std::size_t j = 0; j < cs.blocks.size(); ++j) {
-    const auto& W = *cs.blocks[j].vectors;
+  for (std::size_t j = 0; j < cs.blocks().size(); ++j) {
+    const auto& W = *cs.blocks()[j].vectors;
     const auto& A_j = *A_blocks[j];
     DDM_CHECK(A_j.rows() == W.rows() && A_j.cols() == W.rows(), "coarse_matrix_rows: matrix {} is {}x{}, but block {} has {} rows", j, A_j.rows(), A_j.cols(), j, W.rows());
 
@@ -239,12 +239,12 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
     std::vector<Group> groups;
     for (const auto& [peer, nb] : neighbours.peers) {
       Group g{nb.global_offset, nb.rows.get(), {}, {}};
-      find_in_block<T>(cs.blocks[j], nb.indices, g.dst_rows, g.src_rows);
+      find_in_block<T>(cs.blocks()[j], nb.indices, g.dst_rows, g.src_rows);
       if (!g.dst_rows.empty() && nb.m > 0) groups.push_back(std::move(g));
     }
-    for (std::size_t k = 0; k < cs.blocks.size(); ++k) {
-      Group g{block_offset[k], cs.blocks[k].vectors.get(), {}, {}};
-      find_common<T>(cs.blocks[j], cs.blocks[k], g.dst_rows, g.src_rows);
+    for (std::size_t k = 0; k < cs.blocks().size(); ++k) {
+      Group g{block_offset[k], cs.blocks()[k].vectors.get(), {}, {}};
+      find_common<T>(cs.blocks()[j], cs.blocks()[k], g.dst_rows, g.src_rows);
       if (!g.dst_rows.empty() && g.src->cols() > 0) groups.push_back(std::move(g));
     }
     std::ranges::sort(groups, {}, &Group::global_offset);
@@ -293,18 +293,18 @@ public:
       , factorize_event_(Logger::get().registerOrGetEvent("Coarse correction", "factorize"))
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse correction", "setup")};
-    DDM_CHECK(cs_->overlap->n_original == this->mat()->rows(), "coarse correction: the coarse space was built for {} indices, but the matrix has {} rows", cs_->overlap->n_original,
+    DDM_CHECK(cs_->overlap()->n_original == this->mat()->rows(), "coarse correction: the coarse space was built for {} indices, but the matrix has {} rows", cs_->overlap()->n_original,
               this->mat()->rows());
 
-    const auto& V0 = *cs_->blocks[0].vectors;
-    const auto n_ovlp = static_cast<Index>(cs_->overlap->layer.size());
+    const auto& V0 = *cs_->blocks()[0].vectors;
+    const auto n_ovlp = static_cast<Index>(cs_->overlap()->layer.size());
     d_.emplace(create_vector(V0, n_ovlp));
     x_.emplace(create_vector(V0, n_ovlp));
     c_.emplace(create_vector(V0, cs_->size()));
 
     // Buffers for the blocks in apply()
     Index first_row = 0;
-    for (const auto& block : cs_->blocks) {
+    for (const auto& block : cs_->blocks()) {
       auto& buffer = buffers_.emplace_back();
       const auto m = block.vectors->cols();
       buffer.coarse_rows.resize(m);
@@ -330,12 +330,12 @@ public:
           // Basis vector i is column c of block b
           std::size_t b = 0;
           Index c = i;
-          for (; c >= cs_->blocks[b].vectors->cols(); ++b) c -= cs_->blocks[b].vectors->cols();
-          const auto& block = cs_->blocks[b];
+          for (; c >= cs_->blocks()[b].vectors->cols(); ++b) c -= cs_->blocks()[b].vectors->cols();
+          const auto& block = cs_->blocks()[b];
           if (block.covers_all()) v = column(*block.vectors, c);
           else v.multivec().unpack_rows(*block.vectors->columns(c, 1), block.indices, 0);
         }
-        cs_->overlap->comm->reduce(v);
+        cs_->overlap()->comm->reduce(v);
         v_novlp.copy_n_from(v, v_novlp.size());
         debug::add_vec_to_sink(std::format("basis{:04d}", i), v_novlp);
       }
@@ -371,11 +371,11 @@ private:
   void restrict_to_coarse(const Vec<T>& r)
   {
     // r is consistent, so the owners of the overlap indices have the right values
-    d_->copy_n_from(r, cs_->overlap->n_original);
-    cs_->overlap->comm->broadcast(*d_);
+    d_->copy_n_from(r, cs_->overlap()->n_original);
+    cs_->overlap()->comm->broadcast(*d_);
 
-    for (std::size_t b = 0; b < cs_->blocks.size(); ++b) {
-      const auto& block = cs_->blocks[b];
+    for (std::size_t b = 0; b < cs_->blocks().size(); ++b) {
+      const auto& block = cs_->blocks()[b];
       auto& buffer = buffers_[b];
       if (block.vectors->cols() == 0) continue;
       if (block.covers_all()) block.vectors->dot(d_->multivec(), buffer.c->multivec());
@@ -392,8 +392,8 @@ private:
   void prolongate(Vec<T>& z)
   {
     x_->zero();
-    for (std::size_t b = 0; b < cs_->blocks.size(); ++b) {
-      const auto& block = cs_->blocks[b];
+    for (std::size_t b = 0; b < cs_->blocks().size(); ++b) {
+      const auto& block = cs_->blocks()[b];
       auto& buffer = buffers_[b];
       if (block.vectors->cols() == 0) continue;
       c_->multivec().pack_rows(buffer.coarse_rows, buffer.c->multivec());
@@ -403,8 +403,8 @@ private:
         x_->multivec().add_rows(buffer.y->multivec(), block.indices);
       }
     }
-    cs_->overlap->comm->reduce(*x_);
-    z.copy_n_from(*x_, cs_->overlap->n_original);
+    cs_->overlap()->comm->reduce(*x_);
+    z.copy_n_from(*x_, cs_->overlap()->n_original);
   }
 
   // The coarse space would have to be rebuilt too, so the owner of the coarse space creates a new coarse correction
@@ -430,7 +430,7 @@ private:
   // Gathers the coarse matrix on rank 0 and sets up the coarse solver there. Collective
   void setup_coarse_problem(const Dune::ParameterTree& config, const detail::CoarseRows<T>& rows)
   {
-    MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
+    MPI_Comm mpi_comm = cs_->overlap()->comm->communication_pattern().communicator();
     MPI_Comm_rank(mpi_comm, &rank_);
     int size{};
     MPI_Comm_size(mpi_comm, &size);
@@ -542,7 +542,7 @@ private:
   // TODO(20261126-093234): Avoid the host views, this is done in every apply()
   void gather_coarse_defect()
   {
-    MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
+    MPI_Comm mpi_comm = cs_->overlap()->comm->communication_pattern().communicator();
     const auto c = std::as_const(*c_).host_view(read);
     if (rank_ == 0) {
       auto d0 = d0_->host_view(write);
@@ -557,7 +557,7 @@ private:
   // TODO(20261126-093234): Avoid the host views, this is done in every apply()
   void scatter_coarse_solution()
   {
-    MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
+    MPI_Comm mpi_comm = cs_->overlap()->comm->communication_pattern().communicator();
     auto c = c_->host_view(write);
     if (rank_ == 0) {
       const auto x0 = std::as_const(*x0_).host_view(read);

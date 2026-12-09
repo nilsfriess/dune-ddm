@@ -284,7 +284,7 @@ std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<doub
   // The matrix of every block: the matrix on the whole overlapping index set for a single block that covers all
   // indices, otherwise the matrix of the block's local subdomain
   std::vector<const LocalMat<double>*> A_blocks;
-  if (cs->blocks.size() == 1 && cs->blocks[0].covers_all()) A_blocks.push_back(fine.A_full.get());
+  if (cs->blocks().size() == 1 && cs->blocks()[0].covers_all()) A_blocks.push_back(fine.A_full.get());
   else
     for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
   return std::make_unique<CoarseCorrection<double>>(Dune::ParameterTree{}, std::move(A), A_blocks, std::move(cs));
@@ -293,15 +293,15 @@ std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<doub
 // The basis vectors of cs (which has several blocks) in a single block that covers the whole overlapping index set
 std::shared_ptr<const CoarseSpace<double>> single_block(const CoarseSpace<double>& cs)
 {
-  DDM_CHECK(!cs.blocks[0].covers_all(), "single_block: the coarse space already is a single block");
-  std::shared_ptr<MultiVec<double>> V = cs.blocks[0].vectors->create_multivector(static_cast<Index>(cs.overlap->layer.size()), cs.size());
+  DDM_CHECK(!cs.blocks()[0].covers_all(), "single_block: the coarse space already is a single block");
+  std::shared_ptr<MultiVec<double>> V = cs.blocks()[0].vectors->create_multivector(static_cast<Index>(cs.overlap()->layer.size()), cs.size());
   V->zero();
   Index first_col = 0;
-  for (const auto& block : cs.blocks) {
+  for (const auto& block : cs.blocks()) {
     V->unpack_rows(*block.vectors, block.indices, first_col);
     first_col += block.vectors->cols();
   }
-  return std::make_shared<const CoarseSpace<double>>(cs.overlap, std::move(V));
+  return std::make_shared<const CoarseSpace<double>>(cs.overlap(), std::move(V));
 }
 
 /* Checks the coarse correction Q = R0^T A0^{-1} R0 of the coarse space cs of case c. If A0 = R0 A R0^T, then P = Q A is
@@ -376,9 +376,9 @@ TestSuite test_harmonic(const FineLevel<double>& fine, const Mat<double>& A, con
 
   double max_error = 0;  // max |(A_j w)_i| / max |w| over the checked rows i and all basis vectors w
   long long checked = 0; // the number of checked rows
-  for (std::size_t j = 0; j < cs.blocks.size(); ++j) {
+  for (std::size_t j = 0; j < cs.blocks().size(); ++j) {
     const auto& A_j = fine.A_subs[j]->local();
-    const auto& W = *cs.blocks[j].vectors;
+    const auto& W = *cs.blocks()[j].vectors;
     auto AW = A_j.create_range_multivector(W.cols());
     A_j.spmm(W, *AW);
 

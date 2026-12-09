@@ -47,7 +47,7 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockN
   Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "keys")};
   const auto* elements = A.element_blocks();
   DDM_CHECK(elements != nullptr, "element_keys: the matrix was not assembled with -record_values enabled");
-  const auto n_original = cs.overlap->n_original;
+  const auto n_original = cs.overlap()->n_original;
   DDM_CHECK(A.rows() == n_original, "element_keys: the matrix has {} rows, but the coarse space was built for {} indices", A.rows(), n_original);
 
   // True if row r of the host view V has a nonzero entry in the columns [first, first + count)
@@ -63,9 +63,9 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockN
   std::vector<std::vector<Index>> blocks_at(n_original);
 
   // Our blocks
-  const auto first_block = numbering.first_block(cs.overlap->comm->rank());
-  for (Index j = 0; j < std::ssize(cs.blocks); ++j) {
-    const auto& block = cs.blocks[j];
+  const auto first_block = numbering.first_block(cs.overlap()->comm->rank());
+  for (Index j = 0; j < std::ssize(cs.blocks()); ++j) {
+    const auto& block = cs.blocks()[j];
     const auto& W = *block.vectors;
     const auto view = W.host_view(read);
     for (Index r = 0; r < W.rows(); ++r) {
