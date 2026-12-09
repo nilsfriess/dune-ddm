@@ -207,13 +207,9 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
   DDM_CHECK(A_blocks.size() == cs.blocks().size(), "coarse_matrix_rows: {} matrices for {} blocks", A_blocks.size(), cs.blocks().size());
   const auto neighbours = neighbour_basis(cs);
 
-  // The global number of the first vector of each of our blocks
-  std::vector<Index> block_offset(cs.blocks().size());
-  Index offset = neighbours.global_offset;
-  for (std::size_t k = 0; k < cs.blocks().size(); ++k) {
-    block_offset[k] = offset;
-    offset += cs.blocks()[k].vectors->cols();
-  }
+  // Our blocks are the global blocks first_block, first_block + 1, ...
+  const auto& numbering = cs.numbering();
+  const auto first_block = numbering.first_block(cs.overlap()->comm->rank());
 
   // A group of basis vectors that can couple with block j: src holds the vectors, rows src_rows of src are the rows
   // dst_rows of block j
@@ -243,8 +239,8 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
       find_in_block<T>(cs.blocks()[j], nb.indices, g.dst_rows, g.src_rows);
       if (!g.dst_rows.empty() && nb.m > 0) groups.push_back(std::move(g));
     }
-    for (std::size_t k = 0; k < cs.blocks().size(); ++k) {
-      Group g{block_offset[k], cs.blocks()[k].vectors.get(), {}, {}};
+    for (Index k = 0; k < std::ssize(cs.blocks()); ++k) {
+      Group g{numbering.first_vector(first_block + k), cs.blocks()[k].vectors.get(), {}, {}};
       find_common<T>(cs.blocks()[j], cs.blocks()[k], g.dst_rows, g.src_rows);
       if (!g.dst_rows.empty() && g.src->cols() > 0) groups.push_back(std::move(g));
     }
