@@ -5,8 +5,12 @@
 #include "ddm/multivec/multivec.hh"
 #include "ddm/overlap.hh"
 
+#include <algorithm>
 #include <cstddef>
+#include <dune/common/parallel/mpitraits.hh>
 #include <memory>
+#include <mpi.h>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -71,4 +75,78 @@ private:
     }
   }
 };
+
+// A global numbering for
+// - every block of the coarse space, and
+// - every vector in the coarse space
+// Wherever this struct is used, it is assumed that all ranks have the
+// same data stored.
+struct BlockNumbering {
+  std::vector<Index> block_offsets;  // size P+1: rank r has blocks [block_offsets[r], block_offsets[r+1]) (last element = number of blocks N)
+  std::vector<Index> vector_offsets; // size N+1: block b consists of vectors [vector_offsets[b], vector_offsets[b+1]) (last element = number of vectors, i.e. size of coarse matrix)
+
+  Index first_block(int rank) const
+  {
+    return block_offsets[rank];
+  }
+
+  Index n_blocks(int rank) const
+  {
+    return block_offsets[rank + 1] - block_offsets[rank];
+  }
+
+  Index first_vector(Index block) const
+  {
+    return vector_offsets[block];
+  }
+
+  Index n_vectors(Index block) const
+  {
+    return vector_offsets[block + 1] - vector_offsets[block];
+  }
+
+  // The rank that has the block: the last rank whose first block is <= block (ranks without blocks are skipped, they
+  // have the same first block as the next rank)
+  int owner(Index block) const
+  {
+    return std::ranges::upper_bound(block_offsets, block) - block_offsets.begin() - 1;
+  }
+};
+
+// Given the coarse space (of each rank), computes a global numbering of the coarse space
+// blocks, and the vectors inside the blocks. The BlockNumbering struct that is returned
+// coincides on all ranks. Collective.
+template <class T>
+BlockNumbering number_blocks(const CoarseSpace<T>& cs)
+{
+  const auto& comm = *cs.overlap->comm;
+  MPI_Comm mpi_comm = comm.communication_pattern().communicator();
+  MPI_Datatype index_type = Dune::MPITraits<Index>::getType();
+  const int rank = comm.rank();
+
+  // Exchange how many blocks every rank has
+  std::vector<Index> counts(comm.size(), 0);
+  counts[rank] = std::ssize(cs.blocks);
+  MPI_Allgather(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, counts.data(), 1, index_type, mpi_comm);
+
+  BlockNumbering numbering;
+  numbering.block_offsets.assign(comm.size() + 1, 0);
+  std::inclusive_scan(counts.begin(), counts.end(), numbering.block_offsets.begin() + 1);
+
+  // Exchange how many vectors each block holds. Rank r's blocks go to positions
+  // block_offsets[r], ...; with MPI_IN_PLACE, each rank's contribution is taken from
+  // its own positions in the receive buffer.
+  const auto n_blocks = numbering.block_offsets.back();
+  std::vector<Index> sizes(n_blocks, 0);
+  for (std::size_t k = 0; k < cs.blocks.size(); ++k) sizes[numbering.block_offsets[rank] + k] = cs.blocks[k].vectors->cols();
+
+  const std::vector<int> recv_counts(counts.begin(), counts.end());
+  const std::vector<int> displs(numbering.block_offsets.begin(), numbering.block_offsets.end() - 1);
+  MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, sizes.data(), recv_counts.data(), displs.data(), index_type, mpi_comm);
+
+  numbering.vector_offsets.assign(n_blocks + 1, 0);
+  std::inclusive_scan(sizes.begin(), sizes.end(), numbering.vector_offsets.begin() + 1);
+  return numbering;
+}
+
 } // namespace ddm
