@@ -69,6 +69,7 @@ inline Level current_level = Level::info;
 inline int mpi_rank = 0;
 inline bool initialized = false;
 inline int indentation = 0;
+inline std::vector<std::string> contexts; ///< see ScopedContext, the innermost one last
 inline std::mutex log_mutex;
 
 inline void read_level_from_env()
@@ -120,7 +121,8 @@ inline void emit(Level level, std::string_view message)
 {
   std::lock_guard<std::mutex> lock(log_mutex);
   std::string indent_string(indentation, ' ');
-  std::cout << "[" << level_name(level) << ":" << mpi_rank << "] " << indent_string << message << std::endl;
+  const std::string context_string = contexts.empty() || contexts.back().empty() ? std::string{} : "[" + contexts.back() + "] ";
+  std::cout << "[" << level_name(level) << ":" << mpi_rank << "] " << context_string << indent_string << message << std::endl;
 }
 
 template <typename... Args>
@@ -180,6 +182,38 @@ inline void decrease_indent()
   std::lock_guard<std::mutex> lock(detail::log_mutex);
   detail::indentation -= 2;
   detail::indentation = std::max(detail::indentation, 0);
+}
+
+/** A context for everything that is logged while it lives, e.g. "L1" for level 1 of a multilevel method: log lines get
+ *  the prefix "[L1] ", and the families of the events and the names of the stats that are registered meanwhile get the
+ *  prefix "L1 " (see Logger::registerOrGetEvent() and Logger::set_stat()), so that the same events of different levels
+ *  are timed separately. Contexts nest and the innermost one counts; an empty one removes the context.
+ */
+class ScopedContext {
+public:
+  explicit ScopedContext(std::string context)
+  {
+    std::lock_guard<std::mutex> lock(detail::log_mutex);
+    detail::contexts.push_back(std::move(context));
+  }
+
+  ~ScopedContext()
+  {
+    std::lock_guard<std::mutex> lock(detail::log_mutex);
+    detail::contexts.pop_back();
+  }
+
+  ScopedContext(const ScopedContext&) = delete;
+  ScopedContext(ScopedContext&&) = delete;
+  ScopedContext& operator=(const ScopedContext&) = delete;
+  ScopedContext& operator=(ScopedContext&&) = delete;
+};
+
+//! The innermost context (see ScopedContext), empty if there is none
+inline std::string context()
+{
+  std::lock_guard<std::mutex> lock(detail::log_mutex);
+  return detail::contexts.empty() ? std::string{} : detail::contexts.back();
 }
 
 // Logging functions for rank 0 only.
@@ -384,23 +418,27 @@ public:
   };
 
   /**
-   * Register a new family for the logger
+   * Register a new family for the logger. Its name gets the prefix of the current context (see logger::ScopedContext).
    */
   Family* registerFamily(const std::string& name)
   {
     auto& new_family = families.emplace_back();
-    new_family.name = name;
+    new_family.name = in_context(name);
     return &new_family;
   }
 
   /**
-   * Register a new family or return a pointer to one with the given name if it already exists.
+   * Register a new family or return a pointer to one with the given name if it already exists. The name gets the prefix
+   * of the current context (see logger::ScopedContext).
    */
   Family* registerOrGetFamily(const std::string& name)
   {
+    const auto full_name = in_context(name);
     for (auto& family : families)
-      if (family.name == name) return &family;
-    return registerFamily(name);
+      if (family.name == full_name) return &family;
+    auto& new_family = families.emplace_back();
+    new_family.name = full_name;
+    return &new_family;
   }
 
   /**
@@ -442,7 +480,7 @@ public:
     }
 
     if (found_event != nullptr) return found_event;
-    else return registerEvent(family_name, event_name);
+    else return registerEvent(family, event_name);
   }
 
   // Events can be nested (e.g. a solver used inside a preconditioner of the same solver type): a start while the event
@@ -481,16 +519,18 @@ public:
   }
 
   /** Records a value of this rank under a name, e.g. the size of the subdomain or of the local coarse basis. Calling it
-   *  again with the same name overwrites the value. The values of all ranks are written by write_json().
+   *  again with the same name overwrites the value. The values of all ranks are written by write_json(). The name gets
+   *  the prefix of the current context (see logger::ScopedContext).
    */
   void set_stat(const std::string& name, double value)
   {
+    const auto full_name = in_context(name);
     for (auto& [n, v] : stats_)
-      if (n == name) {
+      if (n == full_name) {
         v = value;
         return;
       }
-    stats_.emplace_back(name, value);
+    stats_.emplace_back(full_name, value);
   }
 
   /** Writes the total time and number of calls of every event and the values of set_stat() of every rank to a JSON file
@@ -706,6 +746,13 @@ public:
   }
 
 private:
+  //! name with the prefix of the current context (see logger::ScopedContext)
+  static std::string in_context(const std::string& name)
+  {
+    const auto context = logger::context();
+    return context.empty() ? name : context + ' ' + name;
+  }
+
   /** The names of the events of all ranks in comm, grouped by family: the families in the order in which they first
    *  appear on ranks 0, 1, ..., and the events of a family in the same way. The same on all ranks. Collective
    */
