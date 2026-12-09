@@ -124,6 +124,22 @@ struct LocalSubdomain {
   std::vector<int> layer; ///< for every region index: 0 in the core, k for the indices added in round k (at most ovlp.layers)
 };
 
+/** Where the subdomains of a Schwarz method lie: the overlapping index set of the rank and the local subdomains in it.
+ *  SchwarzPrec builds it from the matrix (with extend_overlap() and partition_matrix_with_overlap()) unless it is given
+ *  one, e.g. on a coarse level of a multilevel method, where the subdomains come from aggregates.
+ *
+ *  Requirements, which SchwarzPrec checks:
+ *  - the original indices of overlap are the indices of the matrix
+ *  - every rank has at least one local subdomain, and each is a region of the overlapping index set whose layers lie
+ *    between 0 (the core) and overlap->layers
+ *  - every index that a rank owns lies in the core of one of its local subdomains, so that the partition of unity is
+ *    defined there (see partition_of_unity())
+ */
+struct SubdomainLayout {
+  std::shared_ptr<const Overlap> overlap;
+  std::vector<LocalSubdomain> subdomains;
+};
+
 /** Splits the overlapping subdomain of ovlp into `parts` local subdomains. A is the matrix on the overlapping index set
  *  (e.g. from overlapping_matrix()), only its pattern is used. This doesn't return the matrices, it only returns the
  *  regions. Use `submatrix` to extract the submatrix of a region.

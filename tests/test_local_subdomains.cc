@@ -21,12 +21,14 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <dune/common/exceptions.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
 #include <dune/common/test/testsuite.hh>
 #include <format>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -511,6 +513,103 @@ TestSuite test_harmonic(const FineLevel<double>& fine, const Mat<double>& A, con
   t.check(max_error < 1e-10, std::format("rank {}: (A_j w)_i is off by up to {} (relative to max |w|)", mpi_rank(), max_error));
   return t;
 }
+
+// z = M^{-1} r for r with the values of a smooth function at the vertices, which is consistent. Collective
+Vec<double> apply_to_smooth_rhs(SchwarzPrec<double>& prec, const Laplacian& L)
+{
+  auto r = L.A->create_range_vector();
+  {
+    auto view = r.host_view(ddm::write);
+    for (Index k = 0; k < r.size(); ++k) view[k] = std::sin(0.3 * L.x(k) + 0.7 * L.y(k));
+  }
+  auto z = L.A->create_domain_vector();
+  prec.apply(z, r);
+  return z;
+}
+
+// The largest difference between the entries of a and b over all ranks. Collective
+double max_difference(const Vec<double>& a, const Vec<double>& b)
+{
+  const auto va = a.host_view(ddm::read);
+  const auto vb = b.host_view(ddm::read);
+  double diff = 0;
+  for (Index k = 0; k < a.size(); ++k) diff = std::max(diff, std::abs(va[k] - vb[k]));
+  MPI_Allreduce(MPI_IN_PLACE, &diff, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  return diff;
+}
+
+/* A SchwarzPrec that is given the subdomain layout of another one (see SubdomainLayout) is the same preconditioner.
+ * With one local subdomain, the layout is also given with a region of all indices instead of the whole subdomain, so
+ * that apply() takes the path for several local subdomains. Collective
+ */
+TestSuite test_given_layout(const Laplacian& L, int overlap, int local_subdomains)
+{
+  TestSuite t(std::format("given layout, overlap {}, {} local subdomains", overlap, local_subdomains));
+  Dune::ParameterTree config;
+  config["overlap"] = std::to_string(overlap);
+  config["local_subdomains"] = std::to_string(local_subdomains);
+  config["variant"] = "restricted";
+
+  SchwarzPrec<double> computed(config, L.A);
+  const auto z = apply_to_smooth_rhs(computed, L);
+
+  const SubdomainLayout layout{.overlap = computed.get_overlap(), .subdomains = computed.get_subdomains()};
+  SchwarzPrec<double> given(config, L.A, layout);
+  const double diff = max_difference(apply_to_smooth_rhs(given, L), z);
+  t.check(diff == 0, std::format("rank {}: with the layout of the other preconditioner, the result differs by {}", mpi_rank(), diff));
+
+  if (local_subdomains == 1) {
+    const auto n_ext = static_cast<Index>(layout.overlap->layer.size());
+    std::vector<Index> all(n_ext);
+    std::iota(all.begin(), all.end(), Index{0});
+    auto as_region = layout;
+    as_region.subdomains[0].region = Region::from_indices(n_ext, std::move(all));
+    SchwarzPrec<double> general(config, L.A, as_region);
+    const double diff_general = max_difference(apply_to_smooth_rhs(general, L), z);
+    t.check(diff_general < 1e-14, std::format("rank {}: with the subdomain as a region of all indices, the result differs by {}", mpi_rank(), diff_general));
+  }
+  return t;
+}
+
+/* A layout in which every rank owns an index that lies in none of its cores is rejected, on all ranks. Collective */
+TestSuite test_layout_check(const Laplacian& L)
+{
+  TestSuite t("layout check");
+  Dune::ParameterTree config;
+  config["overlap"] = "1";
+  SchwarzPrec<double> computed(config, L.A, true);
+  SubdomainLayout layout{.overlap = computed.get_overlap(), .subdomains = computed.get_subdomains()};
+
+  // Move the first owned index of the only local subdomain's core to layer 1
+  const auto& roots = layout.overlap->comm->roots();
+  auto& sd = layout.subdomains[0];
+  for (Index k = 0; k < sd.region.size(); ++k)
+    if (sd.layer[k] == 0 && roots[sd.region.subdomain_index(k)].rank == mpi_rank()) {
+      sd.layer[k] = 1;
+      break;
+    }
+
+  bool threw = false;
+  try {
+    SchwarzPrec<double> rejected(config, L.A, layout, true);
+  }
+  catch (const Dune::InvalidStateException&) {
+    threw = true;
+  }
+  t.check(threw, std::format("rank {}: a layout with an owned index outside all cores was accepted", mpi_rank()));
+
+  // A different overlap in the config is rejected too
+  config["overlap"] = "2";
+  threw = false;
+  try {
+    SchwarzPrec<double> rejected(config, L.A, SubdomainLayout{.overlap = computed.get_overlap(), .subdomains = computed.get_subdomains()}, true);
+  }
+  catch (const Dune::InvalidStateException&) {
+    threw = true;
+  }
+  t.check(threw, std::format("rank {}: a layout with 1 layer was accepted for overlap 2", mpi_rank()));
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -522,8 +621,10 @@ int main(int argc, char** argv)
   int size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   const auto L = laplacian(16);
+  t.subTest(test_layout_check(L));
   for (int overlap : {1, 2})
     for (int local_subdomains : {1, 3}) {
+      t.subTest(test_given_layout(L, overlap, local_subdomains));
       const auto prec = schwarz(L.A, overlap, local_subdomains);
       t.subTest(test_partition(*prec, overlap, local_subdomains));
       t.subTest(test_pou(*prec, overlap, local_subdomains));
