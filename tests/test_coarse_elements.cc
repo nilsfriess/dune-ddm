@@ -107,7 +107,7 @@ TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A,
   TestSuite t(std::format("element keys, {}, overlap {}, {} local subdomains", c.name, overlap, local_subdomains));
   const int rank = mpi_rank();
   const auto& numbering = cs.numbering();
-  const auto keys = element_keys(A, cs, detail::neighbour_basis(cs));
+  const auto keys = element_keys(A, detail::nonzero_rows(cs, detail::neighbour_basis(cs)));
 
   // The reference: the blocks that are nonzero at each index of the overlapping index set
   std::vector<std::vector<Index>> blocks_at(cs.overlap()->layer.size());

@@ -23,6 +23,7 @@
 #include "ddm/vec/host_view.hh"
 
 #include <algorithm>
+#include <cstddef>
 #include <map>
 #include <utility>
 #include <vector>
@@ -36,32 +37,47 @@ struct ElementKeys {
   std::vector<Index> key_of;            ///< for each element block, the position of its key in keys; -1 if no block is nonzero on it
 };
 
-/** The keys of the element blocks of A (see ElementKeys and Mat::element_blocks()). cs is the coarse space on the
- *  overlapping index set of A and neighbours = detail::neighbour_basis(cs). A basis vector is nonzero at a dof if its
- *  value there is not exactly zero. Not collective, the communication happens in neighbour_basis().
+namespace detail {
+/** The rows of the coarse basis at our original indices, which are the dofs of our elements: for each index, the blocks
+ *  (of all ranks) that are nonzero there, with their rows. Our own blocks come from the coarse space, our neighbours'
+ *  from the neighbour basis.
  */
 template <class T>
-ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const detail::NeighbourBasis<T>& neighbours)
-{
-  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "keys")};
-  const auto* elements = A.element_blocks();
-  DDM_CHECK(elements != nullptr, "element_keys: the matrix was not assembled with -record_values enabled");
-  const auto n_original = cs.overlap()->n_original;
-  DDM_CHECK(A.rows() == n_original, "element_keys: the matrix has {} rows, but the coarse space was built for {} indices", A.rows(), n_original);
-
-  const auto& numbering = cs.numbering();
-
-  // True if row r of the host view V has a nonzero entry in the columns [first, first + count)
-  const auto nonzero = [](const auto& V, Index r, Index first, Index count) {
-    for (Index c = first; c < first + count; ++c)
-      if (V(r, c) != T{0}) return true;
-    return false;
+struct NonzeroRows {
+  struct Entry {
+    Index block;        ///< global id of the block (see BlockNumbering)
+    std::size_t offset; ///< its row at the index is values[offset], ..., values[offset + n_vectors(block) - 1]
   };
 
-  // blocks_at[i]: the blocks that are nonzero at the original index i. The rows of A, and so the dofs of its element
-  // blocks, are the original indices; the indices >= n_original were added by the overlap and are no dof of any of our
-  // elements, so the blocks there do not matter.
-  std::vector<std::vector<Index>> blocks_at(n_original);
+  std::vector<std::vector<Entry>> at; ///< at[i]: the blocks that are nonzero at the original index i
+  std::vector<T> values;
+};
+
+/** The rows of the coarse basis of cs at our original indices (see NonzeroRows), with neighbours =
+ *  neighbour_basis(cs). A row is nonzero if one of its values is not exactly zero. Not collective, the communication
+ *  happens in neighbour_basis().
+ */
+template <class T>
+NonzeroRows<T> nonzero_rows(const CoarseSpace<T>& cs, const NeighbourBasis<T>& neighbours)
+{
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "basis rows")};
+  const auto& numbering = cs.numbering();
+
+  // The rows of A, and so the dofs of its element blocks, are the original indices; the indices >= n_original were
+  // added by the overlap and are no dof of any of our elements, so the blocks there do not matter.
+  const auto n_original = cs.overlap()->n_original;
+  NonzeroRows<T> rows;
+  rows.at.resize(n_original);
+
+  // Adds the columns [first, first + count) of row r of the host view V as the row of block at index i, if they are not
+  // all zero
+  const auto add = [&](Index i, Index block, const auto& V, Index r, Index first, Index count) {
+    bool nonzero = false;
+    for (Index c = first; c < first + count; ++c) nonzero = nonzero || V(r, c) != T{0};
+    if (!nonzero) return;
+    rows.at[i].push_back({block, rows.values.size()});
+    for (Index c = first; c < first + count; ++c) rows.values.push_back(V(r, c));
+  };
 
   // Our blocks
   const auto first_block = numbering.first_block(cs.overlap()->comm->rank());
@@ -71,8 +87,7 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const detail
     const auto view = W.host_view(read);
     for (Index r = 0; r < W.rows(); ++r) {
       const auto i = block.index(r);
-      // Indices >= n_original are no dof of our elements (see blocks_at)
-      if (i < n_original && nonzero(view, r, 0, W.cols())) blocks_at[i].push_back(first_block + j);
+      if (i < n_original) add(i, first_block + j, view, r, 0, W.cols()); // see n_original above
     }
   }
 
@@ -82,11 +97,24 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const detail
     const auto view = std::as_const(*nb.rows).host_view(read);
     for (Index k = 0; k < std::ssize(nb.indices); ++k) {
       const auto i = nb.indices[k];
-      if (i >= n_original) continue; // no dof of our elements (see blocks_at)
-      for (auto b = numbering.first_block(peer); b < numbering.first_block(peer + 1); ++b)
-        if (nonzero(view, k, numbering.first_vector(b) - nb.global_offset, numbering.n_vectors(b))) blocks_at[i].push_back(b);
+      if (i >= n_original) continue; // see n_original above
+      for (auto b = numbering.first_block(peer); b < numbering.first_block(peer + 1); ++b) add(i, b, view, k, numbering.first_vector(b) - nb.global_offset, numbering.n_vectors(b));
     }
   }
+  return rows;
+}
+} // namespace detail
+
+/** The keys of the element blocks of A (see ElementKeys and Mat::element_blocks()), with rows = nonzero_rows(cs,
+ *  neighbour_basis(cs)) for the coarse space cs on the overlapping index set of A. Not collective.
+ */
+template <class T>
+ElementKeys element_keys(const Mat<T>& A, const detail::NonzeroRows<T>& rows)
+{
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "keys")};
+  const auto* elements = A.element_blocks();
+  DDM_CHECK(elements != nullptr, "element_keys: the matrix was not assembled with -record_values enabled");
+  DDM_CHECK(A.rows() == std::ssize(rows.at), "element_keys: the matrix has {} rows, but the coarse space was built for {} indices", A.rows(), rows.at.size());
 
   // The key of an element is the union over its dofs
   ElementKeys result;
@@ -95,7 +123,8 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const detail
   std::vector<Index> key;
   for (std::size_t e = 0; e < elements->size(); ++e) {
     key.clear();
-    for (auto d : elements->dofs(e)) key.insert(key.end(), blocks_at[d].begin(), blocks_at[d].end());
+    for (auto d : elements->dofs(e))
+      for (const auto& entry : rows.at[d]) key.push_back(entry.block);
     std::ranges::sort(key);
     key.erase(std::ranges::unique(key).begin(), key.end());
     if (key.empty()) {
