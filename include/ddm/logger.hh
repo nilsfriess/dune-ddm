@@ -635,9 +635,10 @@ public:
    * @param comm An MPI communicator
    * @param &out An output stream (by default is std::cout, could also be a filestream)
    *
-   * Only output on rank 0 of the communicator is created. Since this computes means/minima/maxima
-   * over all ranks in the communicator, all events that were logged /must/ be created on all MPI
-   * ranks in \p comm.
+   * Only output on rank 0 of the communicator is created. It shows the mean, minimum and maximum
+   * time of every event over all ranks in \p comm, and the largest number of calls on one rank. The
+   * ranks can have different events (e.g. the objects of a coarse level may only exist on some of
+   * them): a rank without an event counts as one that never called it. Collective.
    */
   void report(MPI_Comm comm, std::ostream& out = std::cout) const
   {
@@ -661,27 +662,41 @@ public:
       out << "------------------------------------------------------------------------------------------\n";
     }
 
-    for (const auto& family : families) {
+    const Event never_called{};
+    for (const auto& [family_name, event_names] : all_event_names(comm)) {
+      // This rank's events of the family, never_called for the ones it does not have
+      std::vector<const Event*> events;
+      events.reserve(event_names.size());
+      const Family* family = nullptr;
+      for (const auto& f : families)
+        if (f.name == family_name) family = &f;
+      for (const auto& name : event_names) {
+        const Event* event = &never_called;
+        if (family != nullptr)
+          for (const auto& e : family->events)
+            if (e.name == name) event = &e;
+        events.push_back(event);
+      }
+
       // Events that were not called on any rank are not printed (all events of the library are registered, whether
       // the corresponding objects exist or not), and neither are families without any called events. The maximum
       // over all ranks makes this decision the same on all ranks, so they all take part in the same reductions below.
       std::vector<std::size_t> called;
-      called.reserve(family.events.size());
-      for (const auto& event : family.events) called.push_back(event.times_called);
+      called.reserve(events.size());
+      for (const auto* event : events) called.push_back(event->times_called);
       MPI_Allreduce(MPI_IN_PLACE, called.data(), static_cast<int>(called.size()), MPI_UNSIGNED_LONG, MPI_MAX, comm);
       if (std::ranges::none_of(called, [](auto c) { return c > 0; })) continue;
 
-      if (rank == 0) out << std::left << std::setw(22) << family.name << '|' << '\n';
-      for (std::size_t i = 0; i < family.events.size(); ++i) {
+      if (rank == 0) out << std::left << std::setw(22) << family_name << '|' << '\n';
+      for (std::size_t i = 0; i < events.size(); ++i) {
         if (called[i] == 0) continue;
-        const auto& event = family.events[i];
-        const auto [mean, min, max] = meanMinMaxTime(comm, event);
+        const auto [mean, min, max] = meanMinMaxTime(comm, *events[i]);
         if (rank == 0) {
-          out << "  " << std::left << std::setw(20) << event.name;
+          out << "  " << std::left << std::setw(20) << event_names[i];
           out << "| " << std::right << std::setw(15) << mean / 1.0s << ' ';
           out << "| " << std::right << std::setw(15) << min / 1.0s << ' ';
           out << "| " << std::right << std::setw(15) << max / 1.0s << ' ';
-          out << "| " << std::right << std::setw(12) << event.times_called;
+          out << "| " << std::right << std::setw(12) << called[i];
 
           out << '\n';
         }
@@ -691,6 +706,60 @@ public:
   }
 
 private:
+  /** The names of the events of all ranks in comm, grouped by family: the families in the order in which they first
+   *  appear on ranks 0, 1, ..., and the events of a family in the same way. The same on all ranks. Collective
+   */
+  std::vector<std::pair<std::string, std::vector<std::string>>> all_event_names(MPI_Comm comm) const
+  {
+    int rank = 0;
+    int size = 0;
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &size);
+
+    // One line "<family>\t<event>" per event. Names contain no tabs or newlines
+    std::string local;
+    for (const auto& family : families)
+      for (const auto& event : family.events) local += family.name + '\t' + event.name + '\n';
+
+    const int local_len = static_cast<int>(local.size());
+    std::vector<int> lens(rank == 0 ? size : 0);
+    MPI_Gather(&local_len, 1, MPI_INT, lens.data(), 1, MPI_INT, 0, comm);
+    std::vector<int> displs(rank == 0 ? size : 0);
+    std::string all;
+    if (rank == 0) {
+      for (int p = 1; p < size; ++p) displs[p] = displs[p - 1] + lens[p - 1];
+      all.resize(static_cast<std::size_t>(displs.back() + lens.back()));
+    }
+    MPI_Gatherv(local.data(), local_len, MPI_CHAR, all.data(), lens.data(), displs.data(), MPI_CHAR, 0, comm);
+
+    // Rank 0 merges the lines of all ranks (they are concatenated in rank order) and sends the merged lines back
+    std::vector<std::pair<std::string, std::vector<std::string>>> names;
+    const auto add = [&](const std::string& line) {
+      const auto tab = line.find('\t');
+      const auto family = line.substr(0, tab);
+      const auto event = line.substr(tab + 1);
+      auto it = std::ranges::find_if(names, [&](const auto& f) { return f.first == family; });
+      if (it == names.end()) it = names.insert(names.end(), {family, {}});
+      if (std::ranges::find(it->second, event) == it->second.end()) it->second.push_back(event);
+    };
+    std::string merged;
+    if (rank == 0) {
+      std::istringstream in(all);
+      for (std::string line; std::getline(in, line);) add(line);
+      for (const auto& [family, events] : names)
+        for (const auto& event : events) merged += family + '\t' + event + '\n';
+      names.clear();
+    }
+    int merged_len = static_cast<int>(merged.size());
+    MPI_Bcast(&merged_len, 1, MPI_INT, 0, comm);
+    merged.resize(static_cast<std::size_t>(merged_len));
+    MPI_Bcast(merged.data(), merged_len, MPI_CHAR, 0, comm);
+
+    std::istringstream in(merged);
+    for (std::string line; std::getline(in, line);) add(line);
+    return names;
+  }
+
   std::tuple<Duration, Duration, Duration> meanMinMaxTime(MPI_Comm comm, const Event& event) const
   {
     auto val = event.total_time.count();
