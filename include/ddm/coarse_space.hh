@@ -33,6 +33,12 @@ struct CoarseSpace {
     {
       return indices.empty();
     }
+
+    // The index of the overlapping index set that row r of `vectors` belongs to
+    Index index(Index r) const
+    {
+      return covers_all() ? r : indices[r];
+    }
   };
 
   // A single block that covers the whole overlapping index set

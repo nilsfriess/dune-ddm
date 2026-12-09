@@ -65,7 +65,7 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockN
     const auto& W = *block.vectors;
     const auto view = W.host_view(read);
     for (Index r = 0; r < W.rows(); ++r) {
-      const auto i = block.covers_all() ? r : block.indices[r];
+      const auto i = block.index(r);
       if (i < n_original && nonzero(view, r, 0, W.cols())) blocks_at[i].push_back(first_block + j);
     }
   }

@@ -121,7 +121,7 @@ TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A,
       auto view = indicator.host_view(ddm::read_write);
       for (Index r = 0; r < V.rows(); ++r)
         for (Index col = 0; col < V.cols(); ++col)
-          if (V_view(r, col) != 0.0) view[block.covers_all() ? r : block.indices[r]] = 1;
+          if (V_view(r, col) != 0.0) view[block.index(r)] = 1;
     }
     cs.overlap->comm->reduce(indicator);
     const auto view = std::as_const(indicator).host_view(ddm::read);
