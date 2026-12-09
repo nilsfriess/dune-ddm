@@ -9,27 +9,76 @@
 #include "ddm/vec/vec.hh"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <dune/common/parametertree.hh>
+#include <mpi.h>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace ddm {
-/** Returns the distance-based partition of unity on the local subdomains of the overlapping index set of ovlp (see
+namespace detail {
+/** The boolean partition of unity: 1 at the own indices of every local subdomain (see LocalSubdomain::own), 0
+ *  elsewhere. Checks on all ranks that the own indices of all local subdomains of all ranks contain every index of the
+ *  overlapping index sets exactly once. Collective
+ */
+template <class T>
+std::vector<Vec<T>> boolean_partition_of_unity(const Overlap& ovlp, std::span<const LocalSubdomain> subdomains, const LocalMat<T>& A_ovlp)
+{
+  auto sum = A_ovlp.create_domain_vector();
+
+  // The local subdomains without own indices, and the indices that are own indices of no local subdomain or of several
+  std::array<long long, 2> errors{};
+  std::vector<Vec<T>> pous;
+  pous.reserve(subdomains.size());
+  for (const auto& sd : subdomains) {
+    auto& pou = pous.emplace_back(sum.multivec().create_multivector(sd.region.size(), 1));
+    auto pou_host = pou.host_view(write);
+    const bool has_own = std::ssize(sd.own) == sd.region.size();
+    if (!has_own) ++errors[0];
+    for (Index k = 0; k < sd.region.size(); ++k) pou_host[k] = has_own && sd.own[k] ? T{1} : T{0};
+  }
+
+  sum.zero();
+  for (std::size_t j = 0; j < subdomains.size(); ++j) sum.multivec().add_rows(pous[j].multivec(), subdomains[j].region.indices());
+  ovlp.comm->reduce(sum);
+  {
+    const auto sum_host = sum.host_view(read);
+    for (Index i = 0; i < sum.size(); ++i)
+      if (sum_host[i] != T{1}) ++errors[1];
+  }
+
+  MPI_Allreduce(MPI_IN_PLACE, errors.data(), static_cast<int>(errors.size()), MPI_LONG_LONG, MPI_SUM, ovlp.comm->communication_pattern().communicator());
+  DDM_CHECK(errors[0] == 0, "partition_of_unity: the boolean partition of unity needs the own indices of the local subdomains, {} local subdomains (summed over the ranks) have none", errors[0]);
+  DDM_CHECK(errors[1] == 0, "partition_of_unity: {} indices (counted on every rank that holds them) are own indices of no local subdomain or of several", errors[1]);
+  return pous;
+}
+} // namespace detail
+
+/** Returns a partition of unity on the local subdomains of the overlapping index set of ovlp (see
  *  partition_matrix_with_overlap()), i.e. the diagonal of D_j for each of our local subdomains j, with
- *  sum_j R_j^T D_j R_j = I over the local subdomains of all ranks. D_j decreases linearly from the core of subdomain j
- *  towards the outside and is positive exactly on its first k layers (layer < k), zero on all others. Collective.
+ *  sum_j R_j^T D_j R_j = I over the local subdomains of all ranks. Collective. Two types:
+ *  - distance: D_j decreases linearly from the core of subdomain j towards the outside and is positive exactly on its
+ *    first k layers (layer < k), zero on all others
+ *  - boolean: D_j is 1 at the own indices of subdomain j (see LocalSubdomain::own) and 0 elsewhere, so every index has
+ *    weight 1 in exactly one subdomain
  *
  *  A_ovlp is the matrix on the overlapping index set, it is only used to create the vectors, so that they have its
  *  backend.
  *
  *  Config (read directly from config, so the caller passes the subtree of the partition of unity):
- *  - layers: k, 1 <= k <= ovlp.layers (default ovlp.layers). With k < ovlp.layers, the partition of unity only lives
- *            on the inner layers, e.g. to use the outer ones as oversampling layers.
+ *  - type:   distance | boolean (default distance)
+ *  - layers: k, 1 <= k <= ovlp.layers (default ovlp.layers), only for distance. With k < ovlp.layers, the partition of
+ *            unity only lives on the inner layers, e.g. to use the outer ones as oversampling layers.
  */
 template <class T>
 std::vector<Vec<T>> partition_of_unity(const Dune::ParameterTree& config, const Overlap& ovlp, std::span<const LocalSubdomain> subdomains, const LocalMat<T>& A_ovlp)
 {
+  const auto type = config.get("type", std::string("distance"));
+  DDM_CHECK(type == "distance" || type == "boolean", "partition_of_unity: unknown type '{}', expected 'distance' or 'boolean'", type);
+  if (type == "boolean") return detail::boolean_partition_of_unity(ovlp, subdomains, A_ovlp);
+
   auto pou_sum = A_ovlp.create_domain_vector();
   DDM_CHECK(ovlp.layer.size() == static_cast<std::size_t>(pou_sum.size()), "partition_of_unity: size mismatch, the overlapping index set has {} indices, the matrix produced a vector of size {}",
             ovlp.layer.size(), pou_sum.size());

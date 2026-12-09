@@ -122,6 +122,10 @@ private:
 struct LocalSubdomain {
   Region region;
   std::vector<int> layer; ///< for every region index: 0 in the core, k for the indices added in round k (at most ovlp.layers)
+  /** For every region index: true if it is one of the subdomain's own indices. The own indices of all local subdomains
+   *  of all ranks contain every index exactly once, they lie in the cores. The boolean partition of unity (see
+   *  partition_of_unity()) is 1 on them and 0 elsewhere. May be empty if that is not used. */
+  std::vector<bool> own;
 };
 
 /** Where the subdomains of a Schwarz method lie: the overlapping index set of the rank and the local subdomains in it.
@@ -134,6 +138,7 @@ struct LocalSubdomain {
  *    between 0 (the core) and overlap->layers
  *  - every index that a rank owns lies in the core of one of its local subdomains, so that the partition of unity is
  *    defined there (see partition_of_unity())
+ *  The boolean partition of unity also needs the own indices of the local subdomains (see LocalSubdomain::own).
  */
 struct SubdomainLayout {
   std::shared_ptr<const Overlap> overlap;
@@ -144,14 +149,16 @@ struct SubdomainLayout {
  *  (e.g. from overlapping_matrix()), only its pattern is used. This doesn't return the matrices, it only returns the
  *  regions. Use `submatrix` to extract the submatrix of a region.
  *
- *  1. METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets.
+ *  1. METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets. The indices
+ *     of a set that the rank owns are the own indices of its local subdomain (see LocalSubdomain::own).
  *  2. Minimal overlap: neighbouring parts share the indices on their interface. For every edge (i, j) of the graph with
  *     part(i) < part(j), i is also added to part j. These are the cores of the local subdomains. They overlap like the
  *     original index sets of the ranks from a partition of the elements, which share the dofs on their interface.
  *  3. Every core is extended by ovlp.layers layers along the rows of A (as in extend_overlap()). The cores only contain
  *     original indices, so the extension does not leave the overlapping index set.
  *
- *  With parts == 1, the result is the whole overlapping subdomain with the layers of ovlp.
+ *  With parts == 1, the result is the whole overlapping subdomain with the layers of ovlp, and its own indices are the
+ *  ones the rank owns.
  */
 template <class T>
 std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, const Overlap& ovlp, int parts)
@@ -159,7 +166,19 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
   const auto n_ext = static_cast<Index>(ovlp.layer.size());
   DDM_CHECK(parts >= 1, "partition_matrix_with_overlap: need at least one part, got {}", parts);
   DDM_CHECK(A.rows() == n_ext && A.cols() == n_ext, "partition_matrix_with_overlap: matrix is {}x{}, but the overlapping index set has {} indices", A.rows(), A.cols(), n_ext);
-  if (parts == 1) return {LocalSubdomain{Region::whole_subdomain(ovlp), ovlp.layer}};
+
+  // The indices this rank owns among the original ones
+  const auto& roots = ovlp.comm->roots();
+  const int rank = ovlp.comm->rank();
+  const auto owned = [&](Index i) {
+    return i < ovlp.n_original && roots[i].rank == rank;
+  };
+
+  if (parts == 1) {
+    std::vector<bool> own(n_ext);
+    for (Index i = 0; i < n_ext; ++i) own[i] = owned(i);
+    return {LocalSubdomain{.region = Region::whole_subdomain(ovlp), .layer = ovlp.layer, .own = std::move(own)}};
+  }
 
   const auto& pattern = A.pattern();
   const Index n = ovlp.n_original;
@@ -202,7 +221,8 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
   std::vector<LocalSubdomain> result;
   result.reserve(parts);
   std::vector<int> dist(n_ext, -1);
-  for (auto& core : cores) {
+  for (int p = 0; p < parts; ++p) {
+    auto& core = cores[p];
     std::ranges::sort(core);
     core.erase(std::unique(core.begin(), core.end()), core.end());
     DDM_CHECK(!core.empty(), "partition_matrix_with_overlap: METIS returned an empty part ({} parts of {} indices)", parts, n);
@@ -224,10 +244,14 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
 
     std::ranges::sort(indices);
     std::vector<int> layer(indices.size());
-    for (std::size_t k = 0; k < indices.size(); ++k) layer[k] = dist[indices[k]];
+    std::vector<bool> own(indices.size());
+    for (std::size_t k = 0; k < indices.size(); ++k) {
+      layer[k] = dist[indices[k]];
+      own[k] = indices[k] < n && part[indices[k]] == p && owned(indices[k]);
+    }
     for (auto i : indices) dist[i] = -1;
     // TODO(20261127-144929): The region stores a map of the size of the whole overlapping index set, per local subdomain
-    result.push_back({Region::from_indices(n_ext, std::move(indices)), std::move(layer)});
+    result.push_back({.region = Region::from_indices(n_ext, std::move(indices)), .layer = std::move(layer), .own = std::move(own)});
   }
   return result;
 }

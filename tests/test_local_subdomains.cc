@@ -273,6 +273,53 @@ TestSuite test_pou(const SchwarzPrec<double>& prec, int overlap, int local_subdo
   return t;
 }
 
+/* Checks the boolean partition of unity (pou.type boolean): its values are 0 or 1, it is 1 only in the cores and at
+ * indices the rank owns, and every index has weight 1 in exactly one local subdomain of one rank, so the ranks have
+ * (n + 1)^2 ones together. Collective
+ */
+TestSuite test_boolean_pou(const Laplacian& L, int overlap, int local_subdomains)
+{
+  TestSuite t(std::format("boolean partition of unity, overlap {}, {} local subdomains", overlap, local_subdomains));
+  Dune::ParameterTree config;
+  config["overlap"] = std::to_string(overlap);
+  config["local_subdomains"] = std::to_string(local_subdomains);
+  config["pou.type"] = "boolean";
+  SchwarzPrec<double> prec(config, L.A, true);
+
+  const auto& subdomains = prec.get_subdomains();
+  const auto pous = prec.get_pous();
+  const auto& roots = prec.get_overlap()->comm->roots();
+  t.require(pous.size() == subdomains.size(), std::format("rank {}: {} partitions of unity for {} local subdomains", mpi_rank(), pous.size(), subdomains.size()));
+
+  auto sum = prec.get_full_overlapping_mat()->create_domain_vector();
+  sum.zero();
+  long long ones = 0;
+  bool values_ok = true;
+  for (std::size_t j = 0; j < subdomains.size(); ++j) {
+    sum.multivec().add_rows(pous[j]->multivec(), subdomains[j].region.indices());
+    const auto pou = pous[j]->host_view(ddm::read);
+    for (Index k = 0; k < pous[j]->size(); ++k) {
+      if (pou[k] == 1) {
+        ++ones;
+        if (subdomains[j].layer[k] != 0 || roots[subdomains[j].region.subdomain_index(k)].rank != mpi_rank()) values_ok = false;
+      }
+      else if (pou[k] != 0) values_ok = false;
+    }
+  }
+  t.check(values_ok, std::format("rank {}: a value is not 0 or 1, or 1 outside the core or at an index another rank owns", mpi_rank()));
+
+  prec.get_overlap()->comm->reduce(sum);
+  double max_error = 0;
+  const auto sum_view = sum.host_view(ddm::read);
+  for (Index i = 0; i < sum.size(); ++i) max_error = std::max(max_error, std::abs(sum_view[i] - 1));
+  t.check(max_error == 0, std::format("rank {}: the sum of the partitions of unity is off by up to {}", mpi_rank(), max_error));
+
+  MPI_Allreduce(MPI_IN_PLACE, &ones, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+  const long long vertices = static_cast<long long>(L.n + 1) * (L.n + 1);
+  t.check(ones == vertices, std::format("rank {}: the ranks have {} ones together, expected one per vertex ({})", mpi_rank(), ones, vertices));
+  return t;
+}
+
 /* Checks the Neumann matrices of the local subdomains (see NeumannAssembler): each must be the sum of the element
  * matrices of all elements of the grid that have all four vertices in the subdomain, including the elements of other
  * ranks. A is the matrix of laplacian(n). The global ids of the overlapping index set give the grid position of each
@@ -608,6 +655,20 @@ TestSuite test_layout_check(const Laplacian& L)
     threw = true;
   }
   t.check(threw, std::format("rank {}: a layout with 1 layer was accepted for overlap 2", mpi_rank()));
+
+  // The boolean partition of unity needs the own indices
+  config["overlap"] = "1";
+  config["pou.type"] = "boolean";
+  SubdomainLayout without_own{.overlap = computed.get_overlap(), .subdomains = computed.get_subdomains()};
+  for (auto& s : without_own.subdomains) s.own.clear();
+  threw = false;
+  try {
+    SchwarzPrec<double> rejected(config, L.A, without_own, true);
+  }
+  catch (const Dune::InvalidStateException&) {
+    threw = true;
+  }
+  t.check(threw, std::format("rank {}: the boolean partition of unity was built without own indices", mpi_rank()));
   return t;
 }
 } // namespace
@@ -625,6 +686,7 @@ int main(int argc, char** argv)
   for (int overlap : {1, 2})
     for (int local_subdomains : {1, 3}) {
       t.subTest(test_given_layout(L, overlap, local_subdomains));
+      t.subTest(test_boolean_pou(L, overlap, local_subdomains));
       const auto prec = schwarz(L.A, overlap, local_subdomains);
       t.subTest(test_partition(*prec, overlap, local_subdomains));
       t.subTest(test_pou(*prec, overlap, local_subdomains));
