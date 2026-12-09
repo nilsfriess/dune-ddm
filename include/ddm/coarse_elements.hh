@@ -17,6 +17,7 @@
 #include "ddm/coarse_space.hh"
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/index.hh"
+#include "ddm/logger.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/multivec/multivec.hh"
 #include "ddm/vec/host_view.hh"
@@ -43,6 +44,7 @@ struct ElementKeys {
 template <class T>
 ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockNumbering& numbering, const detail::NeighbourBasis<T>& neighbours)
 {
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "keys")};
   const auto* elements = A.element_blocks();
   DDM_CHECK(elements != nullptr, "element_keys: the matrix was not assembled with -record_values enabled");
   const auto n_original = cs.overlap->n_original;
@@ -55,7 +57,9 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockN
     return false;
   };
 
-  // blocks_at[i]: the blocks that are nonzero at the original index i. The elements only have original indices.
+  // blocks_at[i]: the blocks that are nonzero at the original index i. The rows of A, and so the dofs of its element
+  // blocks, are the original indices; the indices >= n_original were added by the overlap and are no dof of any of our
+  // elements, so the blocks there do not matter.
   std::vector<std::vector<Index>> blocks_at(n_original);
 
   // Our blocks
@@ -66,6 +70,7 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockN
     const auto view = W.host_view(read);
     for (Index r = 0; r < W.rows(); ++r) {
       const auto i = block.index(r);
+      // Indices >= n_original are no dof of our elements (see blocks_at)
       if (i < n_original && nonzero(view, r, 0, W.cols())) blocks_at[i].push_back(first_block + j);
     }
   }
@@ -76,7 +81,7 @@ ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockN
     const auto view = std::as_const(*nb.rows).host_view(read);
     for (Index k = 0; k < std::ssize(nb.indices); ++k) {
       const auto i = nb.indices[k];
-      if (i >= n_original) continue;
+      if (i >= n_original) continue; // no dof of our elements (see blocks_at)
       for (auto b = numbering.first_block(peer); b < numbering.first_block(peer + 1); ++b)
         if (nonzero(view, k, numbering.first_vector(b) - nb.global_offset, numbering.n_vectors(b))) blocks_at[i].push_back(b);
     }
