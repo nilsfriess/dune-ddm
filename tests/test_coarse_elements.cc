@@ -53,9 +53,9 @@ Index vectors_of(int r, Index k)
   return (r + 2 * k) % 4;
 }
 
-/* number_blocks() on a coarse space whose ranks have different numbers of blocks, with different numbers of vectors
- * (see blocks_of() and vectors_of()). Every rank computes the expected numbering of all ranks itself, so this also
- * checks that the numbering is the same on all ranks. Collective
+/* CoarseSpace::numbering() of a coarse space whose ranks have different numbers of blocks, with different numbers of
+ * vectors (see blocks_of() and vectors_of()). Every rank computes the expected numbering of all ranks itself, so this
+ * also checks that the numbering is the same on all ranks. Collective
  */
 TestSuite test_block_numbering(const Laplacian& L)
 {
@@ -70,7 +70,7 @@ TestSuite test_block_numbering(const Laplacian& L)
   for (Index k = 0; k < blocks_of(rank); ++k) blocks.push_back({{k}, std::make_shared<IstlMultiVec<double>>(1, vectors_of(rank, k))});
   const CoarseSpace<double> cs(prec->get_overlap(), std::move(blocks));
 
-  const auto numbering = number_blocks(cs);
+  const auto& numbering = cs.numbering();
 
   std::vector<Index> block_offsets{0};
   std::vector<Index> vector_offsets{0};
@@ -106,8 +106,8 @@ TestSuite test_element_keys(const FineLevel<double>& fine, const Mat<double>& A,
 {
   TestSuite t(std::format("element keys, {}, overlap {}, {} local subdomains", c.name, overlap, local_subdomains));
   const int rank = mpi_rank();
-  const auto numbering = number_blocks(cs);
-  const auto keys = element_keys(A, cs, numbering, detail::neighbour_basis(cs, numbering));
+  const auto& numbering = cs.numbering();
+  const auto keys = element_keys(A, cs, detail::neighbour_basis(cs));
 
   // The reference: the blocks that are nonzero at each index of the overlapping index set
   std::vector<std::vector<Index>> blocks_at(cs.overlap()->layer.size());

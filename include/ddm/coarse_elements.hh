@@ -37,18 +37,19 @@ struct ElementKeys {
 };
 
 /** The keys of the element blocks of A (see ElementKeys and Mat::element_blocks()). cs is the coarse space on the
- *  overlapping index set of A, numbering = number_blocks(cs) and neighbours = detail::neighbour_basis(cs, numbering). A
- *  basis vector is nonzero at a dof if its value there is not exactly zero. Not collective, the communication happens in
- *  number_blocks() and neighbour_basis().
+ *  overlapping index set of A and neighbours = detail::neighbour_basis(cs). A basis vector is nonzero at a dof if its
+ *  value there is not exactly zero. Not collective, the communication happens in neighbour_basis().
  */
 template <class T>
-ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const BlockNumbering& numbering, const detail::NeighbourBasis<T>& neighbours)
+ElementKeys element_keys(const Mat<T>& A, const CoarseSpace<T>& cs, const detail::NeighbourBasis<T>& neighbours)
 {
   Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse elements", "keys")};
   const auto* elements = A.element_blocks();
   DDM_CHECK(elements != nullptr, "element_keys: the matrix was not assembled with -record_values enabled");
   const auto n_original = cs.overlap()->n_original;
   DDM_CHECK(A.rows() == n_original, "element_keys: the matrix has {} rows, but the coarse space was built for {} indices", A.rows(), n_original);
+
+  const auto& numbering = cs.numbering();
 
   // True if row r of the host view V has a nonzero entry in the columns [first, first + count)
   const auto nonzero = [](const auto& V, Index r, Index first, Index count) {

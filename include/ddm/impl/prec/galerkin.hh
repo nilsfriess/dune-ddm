@@ -134,11 +134,11 @@ std::unique_ptr<MultiVec<T>> basis_rows(const CoarseSpace<T>& cs, std::span<cons
 }
 
 /** Returns the bases of our neighbours on the indices they share with us, i.e. R_ij V_j for every neighbour j, and the
- *  global number of the first basis vector of us and of every neighbour, taken from numbering (see number_blocks()).
+ *  global number of the first basis vector of us and of every neighbour, taken from the numbering of the coarse space.
  *  Collective.
  */
 template <class T>
-NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs, const BlockNumbering& numbering)
+NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
 {
   const auto& comm = *cs.overlap()->comm;
   const auto& pattern = comm.communication_pattern();
@@ -146,6 +146,7 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs, const BlockNumbering
   MPI_Comm mpi_comm = pattern.communicator();
 
   // The global number of the first basis vector of a rank; for rank + 1, the one after its last basis vector
+  const auto& numbering = cs.numbering();
   const auto first_vector = [&](int rank) {
     return numbering.first_vector(numbering.first_block(rank));
   };
@@ -204,7 +205,7 @@ template <class T>
 CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, const CoarseSpace<T>& cs)
 {
   DDM_CHECK(A_blocks.size() == cs.blocks().size(), "coarse_matrix_rows: {} matrices for {} blocks", A_blocks.size(), cs.blocks().size());
-  const auto neighbours = neighbour_basis(cs, number_blocks(cs));
+  const auto neighbours = neighbour_basis(cs);
 
   // The global number of the first vector of each of our blocks
   std::vector<Index> block_offset(cs.blocks().size());

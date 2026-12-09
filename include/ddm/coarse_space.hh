@@ -11,89 +11,11 @@
 #include <memory>
 #include <mpi.h>
 #include <numeric>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace ddm {
-/** The coarse basis vectors of one rank, defined on its overlapping index set.
- *
- *  The vectors are stored in blocks, one per local subdomain (see partition_matrix_with_overlap()). A block only holds
- *  the entries of its vectors on its local subdomain, they are zero everywhere else. The basis of the rank is all
- *  blocks side by side: first the vectors of block 0, then those of block 1, and so on. With one subdomain per rank,
- *  there is a single block that covers the whole overlapping index set.
- */
-template <class T>
-class CoarseSpace {
-public:
-  struct Block {
-    std::vector<Index> indices;           ///< the indices of the overlapping index set the rows of `vectors` belong to, ascending; empty if the block covers all of them
-    std::shared_ptr<MultiVec<T>> vectors; ///< one column per basis vector
-
-    // True if the block covers the whole overlapping index set
-    bool covers_all() const
-    {
-      return indices.empty();
-    }
-
-    // The index of the overlapping index set that row r of `vectors` belongs to
-    Index index(Index r) const
-    {
-      return covers_all() ? r : indices[r];
-    }
-  };
-
-  // A single block that covers the whole overlapping index set
-  CoarseSpace(std::shared_ptr<const Overlap> overlap, std::shared_ptr<MultiVec<T>> basis)
-      : overlap_(std::move(overlap))
-  {
-    blocks_.push_back({{}, std::move(basis)});
-    check();
-  }
-
-  CoarseSpace(std::shared_ptr<const Overlap> overlap, std::vector<Block> blocks)
-      : overlap_(std::move(overlap))
-      , blocks_(std::move(blocks))
-  {
-    check();
-  }
-
-  // The overlapping index set the basis is defined on
-  const std::shared_ptr<const Overlap>& overlap() const
-  {
-    return overlap_;
-  }
-
-  const std::vector<Block>& blocks() const
-  {
-    return blocks_;
-  }
-
-  // The number of basis vectors of the rank
-  Index size() const
-  {
-    Index n = 0;
-    for (const auto& block : blocks_) n += block.vectors->cols();
-    return n;
-  }
-
-private:
-  void check() const
-  {
-    DDM_CHECK(!blocks_.empty(), "CoarseSpace: needs at least one block");
-    const auto n = static_cast<Index>(overlap_->layer.size());
-    for (std::size_t b = 0; b < blocks_.size(); ++b) {
-      const auto& block = blocks_[b];
-      DDM_CHECK(block.vectors != nullptr, "CoarseSpace: block {} has no vectors", b);
-      DDM_CHECK(!block.covers_all() || blocks_.size() == 1, "CoarseSpace: a block that covers the whole overlapping index set must be the only one");
-      const auto rows = block.covers_all() ? n : std::ssize(block.indices);
-      DDM_CHECK(block.vectors->rows() == rows, "CoarseSpace: block {} has {} rows, but {} indices", b, block.vectors->rows(), rows);
-    }
-  }
-
-  std::shared_ptr<const Overlap> overlap_;
-  std::vector<Block> blocks_;
-};
-
 // A global numbering for
 // - every block of the coarse space, and
 // - every vector in the coarse space
@@ -131,20 +53,19 @@ struct BlockNumbering {
   }
 };
 
-// Given the coarse space (of each rank), computes a global numbering of the coarse space
-// blocks, and the vectors inside the blocks. The BlockNumbering struct that is returned
-// coincides on all ranks. Collective.
-template <class T>
-BlockNumbering number_blocks(const CoarseSpace<T>& cs)
+namespace detail {
+// Given the number of vectors of each block of the coarse space (of each rank), computes a global numbering of the
+// coarse space blocks, and the vectors inside the blocks. The BlockNumbering struct that is returned coincides on all
+// ranks. Collective (see CoarseSpace, which calls it).
+inline BlockNumbering number_blocks(const Communication& comm, std::span<const Index> block_sizes)
 {
-  const auto& comm = *cs.overlap()->comm;
   MPI_Comm mpi_comm = comm.communication_pattern().communicator();
   MPI_Datatype index_type = Dune::MPITraits<Index>::getType();
   const int rank = comm.rank();
 
   // Exchange how many blocks every rank has
   std::vector<Index> counts(comm.size(), 0);
-  counts[rank] = std::ssize(cs.blocks());
+  counts[rank] = std::ssize(block_sizes);
   MPI_Allgather(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, counts.data(), 1, index_type, mpi_comm);
 
   BlockNumbering numbering;
@@ -156,7 +77,7 @@ BlockNumbering number_blocks(const CoarseSpace<T>& cs)
   // its own positions in the receive buffer.
   const auto n_blocks = numbering.block_offsets.back();
   std::vector<Index> sizes(n_blocks, 0);
-  for (std::size_t k = 0; k < cs.blocks().size(); ++k) sizes[numbering.block_offsets[rank] + k] = cs.blocks()[k].vectors->cols();
+  std::ranges::copy(block_sizes, sizes.begin() + numbering.block_offsets[rank]);
 
   const std::vector<int> recv_counts(counts.begin(), counts.end());
   const std::vector<int> displs(numbering.block_offsets.begin(), numbering.block_offsets.end() - 1);
@@ -166,5 +87,104 @@ BlockNumbering number_blocks(const CoarseSpace<T>& cs)
   std::inclusive_scan(sizes.begin(), sizes.end(), numbering.vector_offsets.begin() + 1);
   return numbering;
 }
+} // namespace detail
 
+/** The coarse basis vectors of one rank, defined on its overlapping index set.
+ *
+ *  The vectors are stored in blocks, one per local subdomain (see partition_matrix_with_overlap()). A block only holds
+ *  the entries of its vectors on its local subdomain, they are zero everywhere else. The basis of the rank is all
+ *  blocks side by side: first the vectors of block 0, then those of block 1, and so on. With one subdomain per rank,
+ *  there is a single block that covers the whole overlapping index set.
+ *
+ *  The constructors also number the blocks and vectors of all ranks (see numbering()), so they are collective on the
+ *  communicator of the overlapping index set.
+ */
+template <class T>
+class CoarseSpace {
+public:
+  struct Block {
+    std::vector<Index> indices;           ///< the indices of the overlapping index set the rows of `vectors` belong to, ascending; empty if the block covers all of them
+    std::shared_ptr<MultiVec<T>> vectors; ///< one column per basis vector
+
+    // True if the block covers the whole overlapping index set
+    bool covers_all() const
+    {
+      return indices.empty();
+    }
+
+    // The index of the overlapping index set that row r of `vectors` belongs to
+    Index index(Index r) const
+    {
+      return covers_all() ? r : indices[r];
+    }
+  };
+
+  // A single block that covers the whole overlapping index set
+  CoarseSpace(std::shared_ptr<const Overlap> overlap, std::shared_ptr<MultiVec<T>> basis)
+      : overlap_(std::move(overlap))
+  {
+    blocks_.push_back({{}, std::move(basis)});
+    check();
+    number();
+  }
+
+  CoarseSpace(std::shared_ptr<const Overlap> overlap, std::vector<Block> blocks)
+      : overlap_(std::move(overlap))
+      , blocks_(std::move(blocks))
+  {
+    check();
+    number();
+  }
+
+  // The overlapping index set the basis is defined on
+  const std::shared_ptr<const Overlap>& overlap() const
+  {
+    return overlap_;
+  }
+
+  const std::vector<Block>& blocks() const
+  {
+    return blocks_;
+  }
+
+  // The global numbering of the blocks and vectors of all ranks, the same on all ranks
+  const BlockNumbering& numbering() const
+  {
+    return numbering_;
+  }
+
+  // The number of basis vectors of the rank
+  Index size() const
+  {
+    Index n = 0;
+    for (const auto& block : blocks_) n += block.vectors->cols();
+    return n;
+  }
+
+private:
+  void check() const
+  {
+    DDM_CHECK(!blocks_.empty(), "CoarseSpace: needs at least one block");
+    const auto n = static_cast<Index>(overlap_->layer.size());
+    for (std::size_t b = 0; b < blocks_.size(); ++b) {
+      const auto& block = blocks_[b];
+      DDM_CHECK(block.vectors != nullptr, "CoarseSpace: block {} has no vectors", b);
+      DDM_CHECK(!block.covers_all() || blocks_.size() == 1, "CoarseSpace: a block that covers the whole overlapping index set must be the only one");
+      const auto rows = block.covers_all() ? n : std::ssize(block.indices);
+      DDM_CHECK(block.vectors->rows() == rows, "CoarseSpace: block {} has {} rows, but {} indices", b, block.vectors->rows(), rows);
+    }
+  }
+
+  void number()
+  {
+    std::vector<Index> sizes;
+    sizes.reserve(blocks_.size());
+    for (const auto& block : blocks_) sizes.push_back(block.vectors->cols());
+    numbering_ = detail::number_blocks(*overlap_->comm, sizes);
+  }
+
+  std::shared_ptr<const Overlap> overlap_;
+  std::vector<Block> blocks_;
+  BlockNumbering numbering_;
+};
 } // namespace ddm
