@@ -15,6 +15,7 @@
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
 #include "ddm/sparse_exchange.hh"
+#include "ddm/unique_comm.hh"
 #include "parmetis.h"
 
 #include <algorithm>
@@ -223,6 +224,21 @@ std::vector<int> aggregate_hosts(const CoarseSpace<T>& cs, const Aggregates& agg
   std::vector<int> hosts(aggregates.count);
   std::ranges::transform(shares, hosts.begin(), &Share::rank);
   return hosts;
+}
+
+/** The communicator of the next level: the ranks of comm that host an aggregate (hosts are the hosts of all aggregates,
+ *  see aggregate_hosts()), in their order in comm, so the new rank of a host is the number of hosts with a smaller
+ *  rank. MPI_COMM_NULL on the other ranks. It is freed when the result is destroyed (see UniqueComm), so keep it as
+ *  long as the next level uses it; a Communication built on it no longer needs it. Collective.
+ */
+inline UniqueComm split_hosts(MPI_Comm comm, std::span<const int> hosts)
+{
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  const bool host = std::ranges::find(hosts, rank) != hosts.end();
+  MPI_Comm next = MPI_COMM_NULL;
+  MPI_Comm_split(comm, host ? 0 : MPI_UNDEFINED, rank, &next);
+  return UniqueComm(next);
 }
 
 /** Writes the block graph of all ranks in the Graphviz format to filename, on rank 0 of the communicator of cs; draw

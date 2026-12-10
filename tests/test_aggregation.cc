@@ -1,5 +1,5 @@
-// Tests of the aggregation of the multilevel methods: the block graph, its Graphviz output, the aggregates and their
-// hosts. Run on 1, 2 and 4 ranks.
+// Tests of the aggregation of the multilevel methods: the block graph, its Graphviz output, the aggregates, their hosts
+// and the communicator of the hosts. Run on 1, 2 and 4 ranks.
 
 #include "ddm/aggregation.hh"
 #include "ddm/coarse_elements.hh"
@@ -8,6 +8,7 @@
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
+#include "ddm/unique_comm.hh"
 #include "laplacian.hh"
 
 #include <algorithm>
@@ -279,6 +280,46 @@ TestSuite test_hosts_by_hand(const Laplacian& L)
   return t;
 }
 
+/* split_hosts() for the hosts of some aggregates: the ranks that host an aggregate get a communicator of all hosts, in
+ * which they keep their order (the new rank is the number of hosts with a smaller rank), the others none. Collective
+ */
+TestSuite test_split_hosts(const std::vector<int>& hosts, const std::string& name)
+{
+  TestSuite t(std::format("split_hosts, {}", name));
+  const int rank = mpi_rank();
+  const std::set<int> distinct(hosts.begin(), hosts.end());
+  const auto next = split_hosts(MPI_COMM_WORLD, hosts);
+
+  t.require(static_cast<bool>(next) == distinct.contains(rank), std::format("rank {}: has a communicator: {}, hosts {}", rank, static_cast<bool>(next), logger::join(hosts)));
+  if (!next) return t;
+  int next_rank = -1;
+  int next_size = 0;
+  MPI_Comm_rank(next.get(), &next_rank);
+  MPI_Comm_size(next.get(), &next_size);
+  const auto expected_rank = std::ranges::distance(distinct.begin(), distinct.find(rank));
+  t.check(next_size == std::ssize(distinct) && next_rank == expected_rank,
+          std::format("rank {}: rank {} of {} in the communicator of the hosts, expected {} of {}", rank, next_rank, next_size, expected_rank, distinct.size()));
+  return t;
+}
+
+/* UniqueComm: moving passes the communicator on and leaves MPI_COMM_NULL behind, both ways. Collective */
+TestSuite test_unique_comm()
+{
+  TestSuite t("UniqueComm");
+  MPI_Comm dup = MPI_COMM_NULL;
+  MPI_Comm_dup(MPI_COMM_WORLD, &dup);
+  UniqueComm a(dup);
+  UniqueComm b(std::move(a));
+  t.check(!a && b && b.get() == dup, std::format("rank {}: the move constructor did not pass the communicator on", mpi_rank()));
+  UniqueComm c;
+  c = std::move(b);
+  t.check(!b && c && c.get() == dup, std::format("rank {}: the move assignment did not pass the communicator on", mpi_rank()));
+  int size = 0;
+  MPI_Comm_size(c.get(), &size);
+  t.check(size == mpi_size(), std::format("rank {}: the communicator has {} ranks, expected {}", mpi_rank(), size, mpi_size()));
+  return t;
+}
+
 /* aggregate_blocks() with four blocks per aggregate on the block graph of 8 local subdomains per rank: ParMETIS gives
  * all ceil(blocks / 4) aggregates (see aggregate_blocks() for the small aggregates where it does not), with four
  * blocks each. Collective
@@ -359,7 +400,9 @@ int main(int argc, char** argv)
           for (Index aggregate_size : {1, 2, 3, 16}) {
             t.subTest(test_aggregate_blocks(*L.A, c, *cs, overlap, local_subdomains, aggregate_size));
             const auto aggregates = aggregate_blocks(*cs, graph_of(*L.A, *cs), aggregate_size);
-            t.subTest(test_hosts(*cs, aggregates, std::format("{}, overlap {}, {} local subdomains, aggregate size {}", c.name, overlap, local_subdomains, aggregate_size)));
+            const auto name = std::format("{}, overlap {}, {} local subdomains, aggregate size {}", c.name, overlap, local_subdomains, aggregate_size);
+            t.subTest(test_hosts(*cs, aggregates, name));
+            t.subTest(test_split_hosts(aggregate_hosts(*cs, aggregates), name));
           }
         }
       }
@@ -367,6 +410,9 @@ int main(int argc, char** argv)
   t.subTest(test_remove_empty_aggregates());
   t.subTest(test_aggregate_weights(laplacian(16)));
   t.subTest(test_hosts_by_hand(laplacian(16)));
+  t.subTest(test_unique_comm());
+  // The last and the first rank, each twice, not in order
+  t.subTest(test_split_hosts({mpi_size() - 1, 0, mpi_size() - 1, 0}, "first and last rank"));
   {
     const auto L = laplacian(16);
     const auto prec = schwarz(L.A, 2, 3);
