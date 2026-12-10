@@ -1,8 +1,9 @@
 #pragma once
 
-// A small distributed Q1 Laplacian with recorded element matrices, and the one-level Schwarz preconditioners and
-// coarse spaces on it, for the tests (see test_local_subdomains.cc and test_coarse_elements.cc). Run on 1, 2 and 4
-// ranks; with 1 rank there is no communication.
+// A small distributed Q1 Laplacian with recorded element matrices, the one-level Schwarz preconditioners and coarse
+// spaces on it, and dense reference matrices of the coarse level, for the tests (see test_local_subdomains.cc,
+// test_coarse_elements.cc, test_aggregation.cc and test_coarse_level.cc). Run on 1, 2 and 4 ranks; with 1 rank there is
+// no communication.
 
 #include "ddm/check.hh"
 #include "ddm/coarse_space.hh"
@@ -13,12 +14,15 @@
 #include "ddm/impl/prec/coarse_spaces/msgfem.hh"
 #include "ddm/impl/prec/coarse_spaces/nicolaides.hh"
 #include "ddm/impl/prec/coarse_spaces/ring.hh"
+#include "ddm/impl/prec/galerkin.hh"
 #include "ddm/impl/prec/schwarz.hh"
 #include "ddm/index.hh"
+#include "ddm/mat/assembly.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <dune/common/parametertree.hh>
 #include <memory>
@@ -184,5 +188,45 @@ inline std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpace
   if (c.type == "geneo") return geneo_coarse_space<double>(config, fine, A);
   if (c.type == "msgfem") return msgfem_coarse_space<double>(config, fine, A);
   return ring_coarse_space<double>(config, fine, A, c.type == "msgfem_ring");
+}
+
+// The coarse matrix P^T A P of the coarse space cs on the fine level fine, from coarse_matrix_rows() as in
+// TwoLevelSchwarzPrec: dense, n x n for the n coarse vectors of all ranks, row-major, on all ranks. Collective
+inline std::vector<double> dense_coarse_matrix(const FineLevel<double>& fine, const CoarseSpace<double>& cs)
+{
+  const auto n = cs.numbering().vector_offsets.back();
+  std::vector<double> dense(n * n, 0);
+
+  // The matrix of every block, as in TwoLevelSchwarzPrec
+  std::vector<const LocalMat<double>*> A_blocks;
+  if (cs.blocks().size() == 1 && cs.blocks()[0].covers_all()) A_blocks.push_back(fine.A_full.get());
+  else
+    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
+  const auto coarse_rows = detail::coarse_matrix_rows<double>(A_blocks, cs);
+  auto row = coarse_rows.first_row;
+  for (const auto& row_block : coarse_rows.blocks) {
+    const auto& V = *row_block.values;
+    const auto view = V.host_view(ddm::read);
+    for (Index r = 0; r < V.rows(); ++r, ++row)
+      for (Index col = 0; col < V.cols(); ++col) dense[row * n + row_block.cols[col]] = view(r, col);
+  }
+  MPI_Allreduce(MPI_IN_PLACE, dense.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  return dense;
+}
+
+// The sum of the element blocks of all ranks, whose dofs are numbers in [0, n): dense, n x n, row-major, on all ranks.
+// Collective
+inline std::vector<double> dense_sum(const ElementBlocks<double>& elements, Index n)
+{
+  std::vector<double> dense(n * n, 0);
+  for (std::size_t b = 0; b < elements.size(); ++b) {
+    const auto dofs = elements.dofs(b);
+    const auto values = elements.values(b); // column-major
+    const auto m = dofs.size();
+    for (std::size_t q = 0; q < m; ++q)
+      for (std::size_t p = 0; p < m; ++p) dense[dofs[p] * n + dofs[q]] += values[q * m + p];
+  }
+  MPI_Allreduce(MPI_IN_PLACE, dense.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  return dense;
 }
 } // namespace ddm::testing

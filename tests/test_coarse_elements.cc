@@ -178,39 +178,14 @@ TestSuite test_coarse_elements_sum_to_coarse_matrix(const FineLevel<double>& fin
   }
   t.check(at_dirichlet == 0, std::format("rank {}: the basis is up to {} at the Dirichlet dofs, not zero", rank, at_dirichlet));
 
-  // Dense n x n matrices, row-major
   const auto n = cs.numbering().vector_offsets.back();
-  std::vector<double> from_elements(n * n, 0);
-  std::vector<double> from_rows(n * n, 0);
-
   const auto rows = detail::nonzero_rows(cs, detail::neighbour_basis(cs));
   const auto keys = element_keys(A, rows);
   const auto elements = coarse_elements(A, cs, rows, keys);
   t.check(elements.size() == keys.keys.size(), std::format("rank {}: {} coarse elements for {} keys", rank, elements.size(), keys.keys.size()));
-  for (std::size_t b = 0; b < elements.size(); ++b) {
-    const auto dofs = elements.dofs(b);
-    const auto values = elements.values(b); // column-major
-    const auto m = dofs.size();
-    for (std::size_t q = 0; q < m; ++q)
-      for (std::size_t p = 0; p < m; ++p) from_elements[dofs[p] * n + dofs[q]] += values[q * m + p];
-  }
+  const auto from_elements = dense_sum(elements, n);
+  const auto from_rows = dense_coarse_matrix(fine, cs);
 
-  // The matrix of every block, as in TwoLevelSchwarzPrec
-  std::vector<const LocalMat<double>*> A_blocks;
-  if (cs.blocks().size() == 1 && cs.blocks()[0].covers_all()) A_blocks.push_back(fine.A_full.get());
-  else
-    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
-  const auto coarse_rows = detail::coarse_matrix_rows<double>(A_blocks, cs);
-  auto row = coarse_rows.first_row;
-  for (const auto& row_block : coarse_rows.blocks) {
-    const auto& V = *row_block.values;
-    const auto view = V.host_view(ddm::read);
-    for (Index r = 0; r < V.rows(); ++r, ++row)
-      for (Index col = 0; col < V.cols(); ++col) from_rows[row * n + row_block.cols[col]] = view(r, col);
-  }
-
-  MPI_Allreduce(MPI_IN_PLACE, from_elements.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, from_rows.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   double difference = 0;
   double size = 0;
   for (std::size_t k = 0; k < from_rows.size(); ++k) {
