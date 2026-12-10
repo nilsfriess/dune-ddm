@@ -300,6 +300,11 @@ private:
  *
  * The vectors passed here must have one entry per entry of the roots array, and their element type
  * must have a `Dune::MPITraits` specialisation.
+ *
+ * All communication goes through the pattern's duplicate of the communicator passed to the
+ * constructor, so that communicator may be freed afterwards (e.g. the communicator of a coarse
+ * level, which is only needed while the level is set up). Other objects that keep a communicator
+ * should duplicate it in the same way.
  */
 class Communication {
   struct Communicator {
@@ -322,7 +327,7 @@ public:
   Communication(MPI_Comm comm, const std::vector<CommunicationNodes>& roots)
       : pattern(std::make_shared<const CommunicationPattern>(comm, roots))
       , roots_(roots)
-      , c(comm)
+      , c(pattern->communicator())
       , owner_mask(roots.size())
       , dot_local_event{Logger::get().registerOrGetEvent("Communication", "dot (local)")}
       , dot_allreduce_event{Logger::get().registerOrGetEvent("Communication", "dot (allreduce)")}

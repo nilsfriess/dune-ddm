@@ -19,6 +19,7 @@
 #include <format>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <vector>
 
 namespace {
@@ -70,11 +71,11 @@ Layout layout()
   return L;
 }
 
-std::shared_ptr<Communication> communication(const Layout& L)
+std::shared_ptr<Communication> communication(const Layout& L, MPI_Comm comm = MPI_COMM_WORLD)
 {
   std::vector<CommunicationNodes> nodes(L.n());
   for (Index k = 0; k < L.n(); ++k) nodes[k] = L.node(k);
-  return std::make_shared<Communication>(MPI_COMM_WORLD, nodes);
+  return std::make_shared<Communication>(comm, nodes);
 }
 
 Vec<double> initial_values(const Layout& L)
@@ -185,6 +186,34 @@ TestSuite test_one_in_flight()
 }
 } // namespace
 
+/* A Communication keeps working after the communicator it was built on is freed, e.g. the communicator of a coarse
+ * level that only lives during the setup. Collective
+ */
+TestSuite test_independent_of_communicator()
+{
+  TestSuite t("independent of the communicator it was built on");
+  const auto L = layout();
+  MPI_Comm comm = MPI_COMM_NULL;
+  MPI_Comm_dup(MPI_COMM_WORLD, &comm);
+  const auto c = communication(L, comm);
+  MPI_Comm_free(&comm);
+
+  t.check(c->rank() == L.rank && c->size() == L.size, std::format("rank {}: rank {} of {}, expected {} of {}", L.rank, c->rank(), c->size(), L.rank, L.size));
+
+  // Every global id has one owner: the ranks hold the ids 0, ..., size * m and the one at index m + 1
+  const auto owners = std::size_t(L.size) * m + 2;
+  t.check(c->count_owners() == owners, std::format("rank {}: {} owners, expected {}", L.rank, c->count_owners(), owners));
+
+  std::vector<Index> all(L.n());
+  std::iota(all.begin(), all.end(), 0);
+  t.check(c->subcommunication(all).count_owners() == owners, std::format("rank {}: the subcommunication of all indices has a different number of owners", L.rank));
+
+  auto v = initial_values(L);
+  c->broadcast(v);
+  check_values(t, L, v, [&](Index k) { return L.is_copy(k) ? owner_value(L, k) : Layout::value(L.rank, k); });
+  return t;
+}
+
 int main(int argc, char** argv)
 {
   Dune::MPIHelper::instance(argc, argv);
@@ -192,5 +221,6 @@ int main(int argc, char** argv)
   t.subTest(test_forward());
   t.subTest(test_reverse());
   t.subTest(test_one_in_flight());
+  t.subTest(test_independent_of_communicator());
   return t.exit();
 }
