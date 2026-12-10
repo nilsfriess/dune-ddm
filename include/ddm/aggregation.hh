@@ -143,7 +143,7 @@ inline Index remove_empty_aggregates(std::vector<Index>& aggregate_of, Index n_p
  *  graphs of less than 10000 vertices with METIS's k-way method, which then often leaves parts empty (16 blocks in a
  *  4 x 4 grid, aggregate size 2: 3 instead of 8 aggregates). From four blocks per aggregate on, it gives all of them.
  *
- *  An aggregate need not be connected in the block graph.
+ *  An aggregate need not be connected in the block graph, and this is not checked.
  */
 template <class T>
 Aggregates aggregate_blocks(const CoarseSpace<T>& cs, const BlockGraph& graph, Index aggregate_size)
