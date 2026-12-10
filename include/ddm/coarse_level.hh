@@ -39,11 +39,17 @@
 
 namespace ddm {
 namespace detail {
-// Tags for the messages of coarse_elements_on_hosts(), distinct from the ones of the other exchanges
+// Tags for the messages of the functions below, distinct from the ones of the other exchanges
 inline constexpr int aggregates_tag = 130;
 inline constexpr int element_indices_tag = 131;
 inline constexpr int element_values_tag = 132;
 inline constexpr int hosted_blocks_tag = 133;
+
+// An aggregate and one of its blocks, as hosted_blocks() sends them to the host of the aggregate
+struct AggregateBlock {
+  Index aggregate;
+  Index block;
+};
 } // namespace detail
 
 /** The coarse elements a host holds for the matrix of the next level, see coarse_elements_on_hosts(). Empty on the
@@ -143,10 +149,14 @@ HostedElements<T> coarse_elements_on_hosts(const CoarseSpace<T>& cs, const Eleme
   return hosted;
 }
 
-/** The blocks of the aggregates this rank hosts, by aggregate, ascending (empty on the ranks that host none).
- *  aggregates are the aggregates of our blocks (see aggregate_blocks()), hosts the host of every aggregate (see
- *  aggregate_hosts()). Every rank sends its blocks to the hosts of their aggregates. A host needs them because it owns
- *  their vectors on the next level, also if they are in none of the keys of its coarse elements. Collective.
+/** The blocks of the aggregates this rank hosts. Every rank sends the number of each of its blocks to the host of the
+ *  block's aggregate. A host needs these blocks because it owns their vectors on the next level, also those of a block
+ *  that is in none of the keys of its coarse elements. Collective on the level's communicator.
+ *
+ *  @param cs the coarse space of the level
+ *  @param aggregates the aggregates of our blocks (see aggregate_blocks())
+ *  @param hosts the host of every aggregate (see aggregate_hosts())
+ *  @return aggregate -> its blocks, ascending, for every aggregate this rank hosts (empty on the ranks that host none)
  */
 template <class T>
 std::map<Index, std::vector<Index>> hosted_blocks(const CoarseSpace<T>& cs, const Aggregates& aggregates, std::span<const int> hosts)
@@ -156,35 +166,42 @@ std::map<Index, std::vector<Index>> hosted_blocks(const CoarseSpace<T>& cs, cons
   const auto first_block = numbering.first_block(comm.rank());
   DDM_CHECK(std::ssize(aggregates.of_block) == numbering.n_blocks(comm.rank()), "hosted_blocks: {} aggregates for {} blocks", aggregates.of_block.size(), numbering.n_blocks(comm.rank()));
 
-  // Pairs of an aggregate and a block of it
-  std::map<int, std::vector<Index>> send;
+  // host -> every block of ours in an aggregate it hosts, with that aggregate
+  std::map<int, std::vector<detail::AggregateBlock>> send;
   for (Index k = 0; k < std::ssize(aggregates.of_block); ++k) {
     const auto a = aggregates.of_block[k];
-    auto& pairs = send[hosts[a]];
-    pairs.push_back(a);
-    pairs.push_back(first_block + k);
+    send[hosts[a]].push_back({.aggregate = a, .block = first_block + k});
   }
 
   std::map<Index, std::vector<Index>> blocks;
-  for (const auto& [sender, pairs] : sparse_exchange(comm.communication_pattern().communicator(), detail::hosted_blocks_tag, send))
-    for (std::size_t i = 0; i < pairs.size(); i += 2) blocks[pairs[i]].push_back(pairs[i + 1]);
+  for (const auto& [sender, received] : sparse_exchange(comm.communication_pattern().communicator(), detail::hosted_blocks_tag, send))
+    for (const auto& [a, b] : received) blocks[a].push_back(b);
   for (auto& [a, bs] : blocks) std::ranges::sort(bs);
   return blocks;
 }
 
-/** The matrix of the next level, P^H A P, on next, the communicator of the hosts (see split_hosts()): the sum of the
- *  coarse elements of the hosts (see coarse_elements_on_hosts()), with them as its element blocks (see
- *  Mat::element_blocks()). blocks are the blocks of the aggregates this rank hosts (see hosted_blocks()), hosts the
- *  host of every aggregate.
+/** The matrix of the next level, P^H A P, on the communicator of the hosts: the sum of the coarse elements on the
+ *  hosts, with them as its element blocks (see Mat::element_blocks()).
  *
- *  The local indices are the vectors of the blocks in the keys of our coarse elements and of the blocks of our
- *  aggregates, ascending, with their global numbers as global ids. A vector is owned by the host of its block's
- *  aggregate. The type of the local matrix is taken from config (see create_mat()). nullptr on the ranks that host no
- *  aggregate (next is MPI_COMM_NULL there). next may be freed afterwards. Collective on the hosts.
+ *  The local indices of a host are the vectors of the blocks in the keys of its coarse elements and of the blocks of
+ *  the aggregates it hosts, ascending by their global numbers, which are their global ids. A vector is owned by the
+ *  host of its block's aggregate.
+ *
+ *  Only the hosts communicate, on `next`. On the other ranks, `next` is MPI_COMM_NULL and the function returns nullptr
+ *  without communicating (after checking that `hosted` and `blocks` are empty), so all ranks of the level can call it.
+ *
+ *  @param config the type of the local matrix (see create_mat())
+ *  @param numbering the numbering of the blocks and vectors of the level (see CoarseSpace::numbering())
+ *  @param hosted the coarse elements this rank hosts (see coarse_elements_on_hosts())
+ *  @param blocks aggregate -> its blocks, for every aggregate this rank hosts (see hosted_blocks())
+ *  @param hosts the host of every aggregate, a rank of the level (see aggregate_hosts())
+ *  @param next the communicator of the hosts (see split_hosts()), MPI_COMM_NULL on the other ranks; may be freed
+ *         afterwards
+ *  @return the matrix on the hosts, nullptr on the other ranks
  */
 template <class T>
 std::shared_ptr<Mat<T>> next_level_matrix(const Dune::ParameterTree& config,
-                                          const CoarseSpace<T>& cs,
+                                          const BlockNumbering& numbering,
                                           const HostedElements<T>& hosted,
                                           const std::map<Index, std::vector<Index>>& blocks,
                                           std::span<const int> hosts,
@@ -195,8 +212,6 @@ std::shared_ptr<Mat<T>> next_level_matrix(const Dune::ParameterTree& config,
     return nullptr;
   }
   Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse level", "matrix")};
-  const auto& numbering = cs.numbering();
-  const int rank = cs.overlap()->comm->rank();
 
   // The rank of a host on the next level: the hosts keep their order (see split_hosts())
   std::vector<int> next_ranks(hosts.begin(), hosts.end());
@@ -207,17 +222,20 @@ std::shared_ptr<Mat<T>> next_level_matrix(const Dune::ParameterTree& config,
   };
   int our_next_rank = -1;
   MPI_Comm_rank(next, &our_next_rank);
-  DDM_CHECK(our_next_rank == next_rank(rank), "next_level_matrix: rank {} is rank {} of the communicator of the hosts, expected {}", rank, our_next_rank, next_rank(rank));
+  DDM_CHECK(!blocks.empty(), "next_level_matrix: rank {} of the communicator of the hosts hosts no aggregate", our_next_rank);
 
-  // The host of every block we hold: those of our aggregates and those in the keys of our elements
+  // block -> its host, for every block we hold: those in the keys of our elements and those of our aggregates
   auto host_of_block = hosted.host_of_block;
-  for (const auto& [a, bs] : blocks)
+  for (const auto& [a, bs] : blocks) {
+    DDM_CHECK(next_rank(hosts[a]) == our_next_rank, "next_level_matrix: we host aggregate {}, but are rank {} of the communicator of the hosts instead of {}", a, our_next_rank, next_rank(hosts[a]));
     for (auto b : bs) {
-      const auto [it, inserted] = host_of_block.emplace(b, rank);
-      DDM_ASSERT(it->second == rank, "next_level_matrix: block {} of an aggregate of ours has the host {}", b, it->second);
+      const auto [it, inserted] = host_of_block.emplace(b, hosts[a]);
+      DDM_ASSERT(it->second == hosts[a], "next_level_matrix: block {} of our aggregate {} has the host {}", b, a, it->second);
     }
+  }
 
-  // Their vectors are the local indices, ascending
+  // The vectors of these blocks are the local indices, ascending: the map is sorted by block, and the vectors of a
+  // block are numbered consecutively
   std::vector<Index> gids;
   std::vector<CommunicationNodes> roots;
   for (const auto& [b, host] : host_of_block)
@@ -230,27 +248,32 @@ std::shared_ptr<Mat<T>> next_level_matrix(const Dune::ParameterTree& config,
     return Index(std::ranges::lower_bound(gids, gid) - gids.begin());
   };
 
-  // The coarse elements in local numbering
-  ElementBlocks<T> local_elements;
+  // The dofs of coarse element e in local numbering
   std::vector<Index> dofs;
-  for (std::size_t e = 0; e < hosted.elements.size(); ++e) {
+  const auto local_dofs = [&](std::size_t e) {
     dofs.clear();
     for (auto gid : hosted.elements.dofs(e)) dofs.push_back(local_index(gid));
-    local_elements.add(dofs, hosted.elements.values(e));
-  }
+    return std::span<const Index>(dofs);
+  };
 
   // With the diagonal, so that the vectors in no coarse element of ours have a row too
   Pattern pattern(n, n);
   for (Index i = 0; i < n; ++i) pattern.add(i, i);
-  for (std::size_t e = 0; e < local_elements.size(); ++e)
-    for (auto i : local_elements.dofs(e))
-      for (auto j : local_elements.dofs(e)) pattern.add(i, j);
+  for (std::size_t e = 0; e < hosted.elements.size(); ++e) {
+    const auto element_dofs = local_dofs(e);
+    for (auto i : element_dofs)
+      for (auto j : element_dofs) pattern.add(i, j);
+  }
   pattern.finalize();
 
+  // The matrix records every coarse element as an element block
   auto M = create_mat<T>(config, pattern, std::make_shared<Communication>(next, roots));
-  for (std::size_t e = 0; e < local_elements.size(); ++e) M->local().add_values(local_elements.dofs(e), local_elements.dofs(e), local_elements.values(e));
+  M->set_record_values(true);
+  for (std::size_t e = 0; e < hosted.elements.size(); ++e) {
+    const auto element_dofs = local_dofs(e);
+    M->add_values(element_dofs, element_dofs, hosted.elements.values(e));
+  }
   M->assemble();
-  M->set_element_blocks(std::move(local_elements));
   return M;
 }
 

@@ -184,7 +184,7 @@ TestSuite test_next_level_matrix(const FineLevel<double>& fine, const Mat<double
   std::shared_ptr<Mat<double>> M;
   {
     const auto next = split_hosts(MPI_COMM_WORLD, hosts);
-    M = next_level_matrix(Dune::ParameterTree{}, cs, level.hosted, blocks, hosts, next.get());
+    M = next_level_matrix(Dune::ParameterTree{}, cs.numbering(), level.hosted, blocks, hosts, next.get());
   }
   const auto dense = dense_coarse_matrix(fine, cs); // collective on all ranks
   t.require((M != nullptr) == host, std::format("rank {}: has a matrix: {}, is a host: {}", rank, M != nullptr, host));
@@ -262,7 +262,7 @@ TestSuite test_level_transfer(const Mat<double>& A, const CoarseSpaceCase& c, co
   std::shared_ptr<Mat<double>> M;
   {
     const auto next = split_hosts(MPI_COMM_WORLD, level.hosts);
-    M = next_level_matrix(Dune::ParameterTree{}, cs, level.hosted, hosted_blocks(cs, level.aggregates, level.hosts), level.hosts, next.get());
+    M = next_level_matrix(Dune::ParameterTree{}, cs.numbering(), level.hosted, hosted_blocks(cs, level.aggregates, level.hosts), level.hosts, next.get());
   }
   LevelTransfer<double> transfer(cs, M.get());
 
@@ -320,7 +320,7 @@ TestSuite test_next_level_matrix_without_elements(const Mat<double>& A, const Co
   std::shared_ptr<Mat<double>> M;
   {
     const auto next = split_hosts(MPI_COMM_WORLD, level.hosts);
-    M = next_level_matrix(Dune::ParameterTree{}, cs, HostedElements<double>{}, blocks, level.hosts, next.get());
+    M = next_level_matrix(Dune::ParameterTree{}, cs.numbering(), HostedElements<double>{}, blocks, level.hosts, next.get());
   }
   t.require(M != nullptr, std::format("rank {}: hosts its blocks, but has no matrix", rank));
 
