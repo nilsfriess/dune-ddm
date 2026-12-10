@@ -21,7 +21,9 @@
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <dune/common/parallel/mpitraits.hh>
@@ -48,17 +50,20 @@ inline int mpi_size()
   return size;
 }
 
-// The concatenation of v over all ranks, in rank order, on all ranks. Collective
-inline std::vector<Index> all_gather(const std::vector<Index>& v)
+// The concatenation of v over all ranks of comm, in rank order, on all of them. Collective on comm
+template <class U>
+std::vector<U> all_gather(const std::vector<U>& v, MPI_Comm comm = MPI_COMM_WORLD)
 {
-  const auto index_type = Dune::MPITraits<Index>::getType();
+  const auto type = Dune::MPITraits<U>::getType();
   const int n = std::ssize(v);
-  std::vector<int> counts(mpi_size());
-  MPI_Allgather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  std::vector<int> counts(size);
+  MPI_Allgather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, comm);
   std::vector<int> displs(counts.size());
   std::exclusive_scan(counts.begin(), counts.end(), displs.begin(), 0);
-  std::vector<Index> all(displs.back() + counts.back());
-  MPI_Allgatherv(v.data(), n, index_type, all.data(), counts.data(), displs.data(), index_type, MPI_COMM_WORLD);
+  std::vector<U> all(displs.back() + counts.back());
+  MPI_Allgatherv(v.data(), n, type, all.data(), counts.data(), displs.data(), type, comm);
   return all;
 }
 
@@ -151,13 +156,14 @@ inline Laplacian laplacian(int n)
   return L;
 }
 
-// The one-level Schwarz preconditioner for A with the given overlap and number of local subdomains per rank. The
-// subdomain matrices are not factorised. Collective
-inline std::unique_ptr<SchwarzPrec<double>> schwarz(std::shared_ptr<const Mat<double>> A, int overlap, int local_subdomains)
+// The one-level Schwarz preconditioner for A with the given overlap, number of local subdomains per rank and type of
+// the partition of unity (see partition_of_unity()). The subdomain matrices are not factorised. Collective
+inline std::unique_ptr<SchwarzPrec<double>> schwarz(std::shared_ptr<const Mat<double>> A, int overlap, int local_subdomains, const std::string& pou = "distance")
 {
   Dune::ParameterTree config;
   config["overlap"] = std::to_string(overlap);
   config["local_subdomains"] = std::to_string(local_subdomains);
+  config["pou.type"] = pou;
   return std::make_unique<SchwarzPrec<double>>(config, std::move(A), true);
 }
 
@@ -174,7 +180,7 @@ inline FineLevel<double> fine_level(SchwarzPrec<double>& prec)
 }
 
 // A coarse space of the tests: the coarse_space_type of TwoLevelSchwarzPrec and its config, in addition to
-// eigensolver.nev = 3
+// eigensolver.nev (see coarse_space())
 struct CoarseSpaceCase {
   std::string name;
   std::string type;
@@ -200,11 +206,12 @@ inline const std::vector<CoarseSpaceCase> coarse_space_cases{
     {"msgfem_ring from_boundary", "msgfem_ring", {{"method", "saddle_point"}, {"extension", "from_boundary"}}},
 };
 
-// The coarse space of c for the fine level fine of the matrix A, built as in TwoLevelSchwarzPrec. Collective
-inline std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpaceCase& c, const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A)
+// The coarse space of c for the fine level fine of the matrix A with nev vectors per local subdomain, built as in
+// TwoLevelSchwarzPrec. Collective
+inline std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpaceCase& c, const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A, int nev = 3)
 {
   Dune::ParameterTree config;
-  config["eigensolver.nev"] = "3";
+  config["eigensolver.nev"] = std::to_string(nev);
   for (const auto& [key, value] : c.config) config[key] = value;
 
   if (c.type == "nicolaides") return nicolaides_coarse_space<double>(fine, *A);
@@ -214,7 +221,8 @@ inline std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpace
 }
 
 // The coarse matrix P^T A P of the coarse space cs on the fine level fine, from coarse_matrix_rows() as in
-// TwoLevelSchwarzPrec: dense, n x n for the n coarse vectors of all ranks, row-major, on all ranks. Collective
+// TwoLevelSchwarzPrec: dense, n x n for the n coarse vectors of all ranks, row-major, on all ranks. Collective on the
+// communicator of cs
 inline std::vector<double> dense_coarse_matrix(const FineLevel<double>& fine, const CoarseSpace<double>& cs)
 {
   const auto n = cs.numbering().vector_offsets.back();
@@ -233,8 +241,40 @@ inline std::vector<double> dense_coarse_matrix(const FineLevel<double>& fine, co
     for (Index r = 0; r < V.rows(); ++r, ++row)
       for (Index col = 0; col < V.cols(); ++col) dense[row * n + row_block.cols[col]] = view(r, col);
   }
-  MPI_Allreduce(MPI_IN_PLACE, dense.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, dense.data(), n * n, MPI_DOUBLE, MPI_SUM, cs.overlap()->comm->communication_pattern().communicator());
   return dense;
+}
+
+/* How far M is from the dense matrix (n x n, row-major, rows and columns numbered by the global ids of M, e.g. from
+ * dense_coarse_matrix()): the largest difference between M x and dense x at our local indices, relative to the largest
+ * entry of dense x there (or to 1 if that is smaller), for x_gid = sin(0.7 gid + 0.1). Collective on the communicator
+ * of M
+ */
+inline double apply_error(const Mat<double>& M, const std::vector<double>& dense)
+{
+  const auto n = static_cast<Index>(std::llround(std::sqrt(static_cast<double>(dense.size()))));
+  const auto& roots = M.communication()->roots();
+  const auto f = [](Index gid) {
+    return std::sin(0.7 * static_cast<double>(gid) + 0.1);
+  };
+  auto x = M.create_domain_vector();
+  auto y = M.create_range_vector();
+  {
+    auto view = x.host_view(ddm::write);
+    for (Index i = 0; i < x.size(); ++i) view[i] = f(roots[i].gid);
+  }
+  M.apply(x, y);
+  double difference = 0;
+  double size = 0;
+  const auto view = std::as_const(y).host_view(ddm::read);
+  for (Index i = 0; i < y.size(); ++i) {
+    const auto row = roots[i].gid;
+    double expected = 0;
+    for (Index col = 0; col < n; ++col) expected += dense[row * n + col] * f(col);
+    difference = std::max(difference, std::abs(view[i] - expected));
+    size = std::max(size, std::abs(expected));
+  }
+  return difference / std::max(size, 1.0);
 }
 
 // The sum of the element blocks of all ranks, whose dofs are numbers in [0, n): dense, n x n, row-major, on all ranks.

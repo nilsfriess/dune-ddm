@@ -14,6 +14,7 @@ dune_add_test(SOURCES test_logger.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS
 dune_add_test(SOURCES test_communication.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 60)
 dune_add_test(SOURCES test_aggregation.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 60)
 dune_add_test(SOURCES test_coarse_level.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 60)
+dune_add_test(SOURCES test_next_level.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 120)
 dune_add_test(SOURCES test_coarse_elements.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 60)
 dune_add_test(SOURCES test_local_subdomains.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 120)
 dune_add_test(SOURCES test_extract_block.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 60)

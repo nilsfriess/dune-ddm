@@ -226,26 +226,8 @@ TestSuite test_next_level_matrix(const FineLevel<double>& fine, const Mat<double
   t.check(same_elements, std::format("rank {}: the element blocks are not the coarse elements of this host", rank));
 
   // It applies P^T A P
-  auto x = M->create_domain_vector();
-  auto y = M->create_range_vector();
-  {
-    auto view = x.host_view(ddm::write);
-    for (Index i = 0; i < x.size(); ++i) view[i] = std::sin(0.7 * static_cast<double>(roots[i].gid) + 0.1);
-  }
-  M->apply(x, y);
-  double difference = 0;
-  double size = 0;
-  {
-    const auto view = y.host_view(ddm::read);
-    for (Index i = 0; i < y.size(); ++i) {
-      const auto row = roots[i].gid;
-      double expected = 0;
-      for (Index col = 0; col < n; ++col) expected += dense[row * n + col] * std::sin(0.7 * static_cast<double>(col) + 0.1);
-      difference = std::max(difference, std::abs(view[i] - expected));
-      size = std::max(size, std::abs(expected));
-    }
-  }
-  t.check(difference <= 1e-12 * std::max(size, 1.0), std::format("rank {}: the matrix applied to a vector differs from P^T A P by up to {}, the result is up to {}", rank, difference, size));
+  const auto error = apply_error(*M, dense);
+  t.check(error <= 1e-12, std::format("rank {}: the matrix applied to a vector differs from P^T A P by {} relative to the result", rank, error));
   return t;
 }
 /* LevelTransfer for the coarse space cs of case c on the fine level fine, with aggregates of aggregate_size blocks:
