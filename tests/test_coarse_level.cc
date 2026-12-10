@@ -1,22 +1,29 @@
-// Tests of the next level of the multilevel methods: the coarse elements on the hosts. Run on 1, 2 and 4 ranks.
+// Tests of the next level of the multilevel methods: the coarse elements on the hosts, the blocks of the aggregates on
+// the hosts and the matrix of the next level. Run on 1, 2 and 4 ranks.
 
 #include "ddm/aggregation.hh"
 #include "ddm/coarse_elements.hh"
 #include "ddm/coarse_level.hh"
 #include "ddm/coarse_space.hh"
+#include "ddm/communication.hh"
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
+#include "ddm/mat/mat.hh"
+#include "ddm/unique_comm.hh"
 #include "laplacian.hh"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <dune/common/parallel/mpihelper.hh>
+#include <dune/common/parametertree.hh>
 #include <dune/common/test/testsuite.hh>
 #include <format>
 #include <map>
+#include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <ranges>
 #include <set>
 #include <string>
@@ -118,6 +125,160 @@ TestSuite test_coarse_elements_on_hosts(const FineLevel<double>& fine,
   t.check(hosted.host_of_block == expected_hosts, std::format("rank {}: host_of_block has {} blocks, expected {}, or wrong hosts", rank, hosted.host_of_block.size(), expected_hosts.size()));
   return t;
 }
+/* The level of the coarse space cs of case c on the fine level fine with aggregates of aggregate_size blocks, up to the
+ * coarse elements on the hosts. Collective
+ */
+struct CoarseLevel {
+  ElementKeys keys;
+  Aggregates aggregates;
+  std::vector<int> hosts;
+  HostedElements<double> hosted;
+};
+
+CoarseLevel coarse_level(const Mat<double>& A, const CoarseSpace<double>& cs, Index aggregate_size)
+{
+  const auto rows = detail::nonzero_rows(cs, detail::neighbour_basis(cs));
+  CoarseLevel level;
+  level.keys = element_keys(A, rows);
+  const auto parts = coarse_elements(A, cs, rows, level.keys);
+  level.aggregates = aggregate_blocks(cs, block_graph(cs, level.keys), aggregate_size);
+  level.hosts = aggregate_hosts(cs, level.aggregates);
+  level.hosted = coarse_elements_on_hosts(cs, level.keys, parts, level.aggregates, level.hosts);
+  return level;
+}
+
+/* hosted_blocks() and next_level_matrix() for the coarse space cs of case c on the fine level fine, with aggregates of
+ * aggregate_size blocks:
+ * - every host gets the blocks of the aggregates it hosts, and only those,
+ * - the matrix exists exactly on the hosts, on a communicator of the hosts in their order,
+ * - its local indices are the vectors of the blocks in the keys of the host's elements and of its aggregates, with
+ *   the global vector numbers as global ids; every vector is owned once, by the host of its block's aggregate,
+ * - its element blocks are the host's coarse elements in local numbering,
+ * - it applies P^T A P.
+ * The communicator of the hosts is freed before the matrix is used. Collective
+ */
+TestSuite test_next_level_matrix(const FineLevel<double>& fine, const Mat<double>& A, const CoarseSpaceCase& c, const CoarseSpace<double>& cs, int overlap, int local_subdomains, Index aggregate_size)
+{
+  TestSuite t(std::format("next level matrix, {}, overlap {}, {} local subdomains, aggregate size {}", c.name, overlap, local_subdomains, aggregate_size));
+  const int rank = mpi_rank();
+  const auto& numbering = cs.numbering();
+  const auto n = numbering.vector_offsets.back();
+  const auto level = coarse_level(A, cs, aggregate_size);
+  const auto& hosts = level.hosts;
+  const auto all_aggregates = all_gather(level.aggregates.of_block);
+  const auto host_of = [&](Index b) {
+    return hosts[all_aggregates[b]];
+  };
+  const bool host = std::ranges::find(hosts, rank) != hosts.end();
+
+  // The blocks of the hosted aggregates
+  const auto blocks = hosted_blocks(cs, level.aggregates, hosts);
+  std::map<Index, std::vector<Index>> expected_blocks;
+  for (Index b = 0; b < std::ssize(all_aggregates); ++b)
+    if (host_of(b) == rank) expected_blocks[all_aggregates[b]].push_back(b);
+  t.check(blocks == expected_blocks, std::format("rank {}: hosts the blocks of {} aggregates, expected {}, or other blocks", rank, blocks.size(), expected_blocks.size()));
+
+  // The matrix, on a communicator that is freed right after
+  std::shared_ptr<Mat<double>> M;
+  {
+    const auto next = split_hosts(MPI_COMM_WORLD, hosts);
+    M = next_level_matrix(Dune::ParameterTree{}, cs, level.hosted, blocks, hosts, next.get());
+  }
+  const auto dense = dense_coarse_matrix(fine, cs); // collective on all ranks
+  t.require((M != nullptr) == host, std::format("rank {}: has a matrix: {}, is a host: {}", rank, M != nullptr, host));
+  if (!host) return t;
+
+  // The communicator and the local indices
+  const auto& comm = *M->communication();
+  const std::set<int> distinct(hosts.begin(), hosts.end());
+  t.check(comm.size() == std::ssize(distinct) && comm.rank() == std::ranges::distance(distinct.begin(), distinct.find(rank)),
+          std::format("rank {}: rank {} of {} on the next level, expected {} of the {} hosts", rank, comm.rank(), comm.size(), std::ranges::distance(distinct.begin(), distinct.find(rank)),
+                      distinct.size()));
+  const auto& roots = comm.roots();
+  const auto block_of_vector = [&](Index v) {
+    return Index(std::ranges::upper_bound(numbering.vector_offsets, v) - numbering.vector_offsets.begin() - 1);
+  };
+  std::set<Index> expected_blocks_held;
+  for (const auto& key : level.hosted.keys) expected_blocks_held.insert(key.begin(), key.end());
+  for (const auto& [aggregate, bs] : expected_blocks) expected_blocks_held.insert(bs.begin(), bs.end());
+  std::vector<Index> expected_gids;
+  for (auto b : expected_blocks_held)
+    for (Index v = 0; v < numbering.n_vectors(b); ++v) expected_gids.push_back(numbering.first_vector(b) + v);
+  std::vector<Index> gids;
+  int wrong_owners = 0;
+  for (const auto& node : roots) {
+    gids.push_back(node.gid);
+    const auto b = block_of_vector(node.gid);
+    if (node.rank != std::ranges::distance(distinct.begin(), distinct.find(host_of(b)))) ++wrong_owners;
+  }
+  t.check(gids == expected_gids, std::format("rank {}: {} local indices with the global ids {}, expected {}", rank, gids.size(), logger::join(gids), logger::join(expected_gids)));
+  t.check(wrong_owners == 0, std::format("rank {}: {} local indices have another owner than the host of their block's aggregate", rank, wrong_owners));
+  t.check(comm.count_owners() == static_cast<std::size_t>(n), std::format("rank {}: {} owned indices on the next level, expected {}", rank, comm.count_owners(), n));
+
+  // The element blocks are the coarse elements on this host
+  const auto* element_blocks = M->element_blocks();
+  t.require(element_blocks != nullptr && element_blocks->size() == level.hosted.elements.size(), std::format("rank {}: the matrix has no or too few element blocks", rank));
+  bool same_elements = true;
+  for (std::size_t e = 0; e < element_blocks->size(); ++e) {
+    std::vector<Index> global;
+    for (auto i : element_blocks->dofs(e)) global.push_back(roots[i].gid);
+    same_elements = same_elements && std::ranges::equal(global, level.hosted.elements.dofs(e)) && std::ranges::equal(element_blocks->values(e), level.hosted.elements.values(e));
+  }
+  t.check(same_elements, std::format("rank {}: the element blocks are not the coarse elements of this host", rank));
+
+  // It applies P^T A P
+  auto x = M->create_domain_vector();
+  auto y = M->create_range_vector();
+  {
+    auto view = x.host_view(ddm::write);
+    for (Index i = 0; i < x.size(); ++i) view[i] = std::sin(0.7 * static_cast<double>(roots[i].gid) + 0.1);
+  }
+  M->apply(x, y);
+  double difference = 0;
+  double size = 0;
+  {
+    const auto view = y.host_view(ddm::read);
+    for (Index i = 0; i < y.size(); ++i) {
+      const auto row = roots[i].gid;
+      double expected = 0;
+      for (Index col = 0; col < n; ++col) expected += dense[row * n + col] * std::sin(0.7 * static_cast<double>(col) + 0.1);
+      difference = std::max(difference, std::abs(view[i] - expected));
+      size = std::max(size, std::abs(expected));
+    }
+  }
+  t.check(difference <= 1e-12 * std::max(size, 1.0), std::format("rank {}: the matrix applied to a vector differs from P^T A P by up to {}, the result is up to {}", rank, difference, size));
+  return t;
+}
+/* next_level_matrix() holds the vectors of the blocks of the hosted aggregates also if they are in none of the keys
+ * of its coarse elements: with every block its own aggregate (so every rank hosts its blocks) and no coarse elements,
+ * the local indices are the vectors of our blocks, all owned by us, and there are no element blocks. Collective
+ */
+TestSuite test_next_level_matrix_without_elements(const Mat<double>& A, const CoarseSpace<double>& cs)
+{
+  TestSuite t("next level matrix without coarse elements");
+  const int rank = mpi_rank();
+  const auto& numbering = cs.numbering();
+  const auto level = coarse_level(A, cs, 1);
+  const auto blocks = hosted_blocks(cs, level.aggregates, level.hosts);
+  std::shared_ptr<Mat<double>> M;
+  {
+    const auto next = split_hosts(MPI_COMM_WORLD, level.hosts);
+    M = next_level_matrix(Dune::ParameterTree{}, cs, HostedElements<double>{}, blocks, level.hosts, next.get());
+  }
+  t.require(M != nullptr, std::format("rank {}: hosts its blocks, but has no matrix", rank));
+
+  std::vector<Index> expected_gids(numbering.vector_offsets[numbering.first_block(rank + 1)] - numbering.vector_offsets[numbering.first_block(rank)]);
+  std::iota(expected_gids.begin(), expected_gids.end(), numbering.vector_offsets[numbering.first_block(rank)]);
+  std::vector<Index> gids;
+  bool all_ours = true;
+  for (const auto& node : M->communication()->roots()) {
+    gids.push_back(node.gid);
+    all_ours = all_ours && node.rank == rank;
+  }
+  t.check(gids == expected_gids && all_ours, std::format("rank {}: the local indices are {}, expected {}, all owned by us", rank, logger::join(gids), logger::join(expected_gids)));
+  t.check(M->element_blocks() != nullptr && M->element_blocks()->size() == 0, std::format("rank {}: the matrix has element blocks", rank));
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -126,6 +287,12 @@ int main(int argc, char** argv)
   TestSuite t;
 
   const auto L = laplacian(16);
+  {
+    const auto prec = schwarz(L.A, 1, 3);
+    const auto fine = fine_level(*prec);
+    const auto geneo = std::ranges::find(coarse_space_cases, "geneo", &CoarseSpaceCase::name);
+    t.subTest(test_next_level_matrix_without_elements(*L.A, *coarse_space(*geneo, fine, L.A)));
+  }
   for (int overlap : {1, 2})
     for (int local_subdomains : {1, 3}) {
       const auto prec = schwarz(L.A, overlap, local_subdomains);
@@ -134,7 +301,10 @@ int main(int argc, char** argv)
         // One rank with one local subdomain has no overlap, so there is no boundary for the harmonic functions
         if (c.harmonic() && mpi_size() == 1 && local_subdomains == 1) continue;
         const auto cs = coarse_space(c, fine, L.A);
-        for (Index aggregate_size : {1, 2, 16}) t.subTest(test_coarse_elements_on_hosts(fine, *L.A, c, *cs, overlap, local_subdomains, aggregate_size));
+        for (Index aggregate_size : {1, 2, 16}) {
+          t.subTest(test_coarse_elements_on_hosts(fine, *L.A, c, *cs, overlap, local_subdomains, aggregate_size));
+          t.subTest(test_next_level_matrix(fine, *L.A, c, *cs, overlap, local_subdomains, aggregate_size));
+        }
       }
     }
   return t.exit();
