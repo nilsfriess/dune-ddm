@@ -26,6 +26,8 @@ namespace detail {
 template <class T>
 std::vector<Vec<T>> boolean_partition_of_unity(const Overlap& ovlp, std::span<const LocalSubdomain> subdomains, const LocalMat<T>& A_ovlp)
 {
+  // TODO(20261210-021910): The ring coarse spaces break with this partition of unity: they find the ring where it is
+  // not 1, which is only where it is 0 (see detail::ring_layers())
   auto sum = A_ovlp.create_domain_vector();
 
   // The local subdomains without own indices, and the indices that are own indices of no local subdomain or of several

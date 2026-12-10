@@ -96,6 +96,7 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
       auto A_ring = na.matrix(Dune::ParameterTree{}, subdomain.region.to_subdomain(ring));
 
       // B_ring = D A_ring D with D restricted to the ring, only used for the shift
+      // TODO(20261210-021910): With the boolean partition of unity, D is 0 on the whole ring, so B_ring is zero
       auto ring_pou = A_ring->create_domain_vector();
       {
         const auto pou_view = pou.host_view(read);

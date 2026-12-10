@@ -142,6 +142,8 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
     auto lhs = na.matrix(Dune::ParameterTree{}, ring_in_overlap);
 
     // D_R: the partition of unity on the ring, cut off on its inner boundary
+    // TODO(20261210-021910): With the boolean partition of unity, D_R is 0 on layer 0 and 1 on layer 1, so the right
+    // hand side only sees layer 1
     auto ring_pou = lhs->create_domain_vector();
     {
       const auto pou_view = pou.host_view(read);

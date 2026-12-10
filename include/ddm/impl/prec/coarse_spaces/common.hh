@@ -72,6 +72,8 @@ std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
   const Index n = pou.size();
   DDM_CHECK(graph.rows() == n && graph.cols() == n, "ring_layers: graph is {}x{}, but the partition of unity has size {}", graph.rows(), graph.cols(), n);
 
+  // TODO(20261210-021910): Assumes that D is less than 1 at all indices shared with other subdomains. The boolean
+  // partition of unity is 1 at the shared indices we own, so layer 0 is only the shared indices we don't own (D is 0)
   // Breadth-first search for two steps, starting from the indices where D is not 1
   std::vector<int> layer(n, -1);
   std::vector<Index> frontier;
