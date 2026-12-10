@@ -62,7 +62,8 @@ public:
   {
   }
 
-  // Collective. The subdomains are the ones of the layout (see SubdomainLayout)
+  // Collective. The subdomains are the ones of the layout (see SubdomainLayout). The overlap is the layout's number of
+  // layers, an overlap in the config must be the same
   SchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, SubdomainLayout layout, bool defer_factorization = false)
       : SchwarzPrec(config, std::move(A), std::optional<SubdomainLayout>(std::move(layout)), defer_factorization)
   {
@@ -306,7 +307,9 @@ private:
     solvers_.clear(); // belongs to the old subdomain matrices, see setup_solvers()
     for (const auto& sd : subdomains_) {
       std::shared_ptr<LocalMat<T>> A_sub;
-      if (sd.region.is_subdomain()) A_sub = A_full; // a single local subdomain is the whole overlapping subdomain
+      // A single local subdomain that is the whole overlapping subdomain shares the matrix. With several, the matrices
+      // are copies, because the elimination of the boundary below modifies the matrix and the others are taken from it
+      if (whole_subdomain()) A_sub = A_full;
       else A_sub = submatrix(*A_full, sd.region);
       if (eliminate_boundary_) {
         std::vector<Index> boundary;
@@ -359,7 +362,7 @@ private:
   std::shared_ptr<const Overlap> ovlp_;
 
   std::vector<LocalSubdomain> subdomains_;            ///< the local subdomains, see partition_matrix_with_overlap() or SubdomainLayout
-  std::shared_ptr<const LocalMat<T>> A_full_;         ///< the matrix on the overlapping index set of the rank (with one local subdomain the same object as A_subs_[0]'s)
+  std::shared_ptr<const LocalMat<T>> A_full_;         ///< the matrix on the overlapping index set of the rank (the same object as A_subs_[0]'s if whole_subdomain())
   std::vector<std::shared_ptr<const Mat<T>>> A_subs_; ///< A_subs_[j] is the matrix of local subdomain j
   std::vector<std::shared_ptr<Solver<T>>> solvers_;   ///< solvers_[j] is the solver for A_subs_[j], empty until setup_solvers()
   std::vector<std::shared_ptr<const Vec<T>>> pous_;   ///< pous_[j] is the partition of unity on local subdomain j (empty with overlap 0)

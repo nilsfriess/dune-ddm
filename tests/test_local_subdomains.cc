@@ -462,6 +462,43 @@ TestSuite test_given_layout(const Laplacian& L, int overlap, int local_subdomain
   return t;
 }
 
+/* The local subdomains of a given layout are independent of each other, also if one of them is the whole overlapping
+ * subdomain (whose matrix can share the storage of the matrix on the overlapping index set). Two local subdomains that
+ * are both the whole subdomain, the first with the layers of the overlapping index set (so its outermost layer is
+ * eliminated) and the second with layer 0 everywhere (nothing eliminated): the additive preconditioner is the sum of
+ * the ones with each of them alone. On one rank there is no outermost layer, so this only tests something on several.
+ * Collective
+ */
+TestSuite test_whole_subdomain_in_layout(const Laplacian& L)
+{
+  TestSuite t("whole subdomain in a layout of several local subdomains");
+  Dune::ParameterTree config;
+  config["overlap"] = "1";
+  SchwarzPrec<double> computed(config, L.A, true);
+  const auto& whole = computed.get_subdomains()[0];
+  auto unlayered = whole;
+  std::ranges::fill(unlayered.layer, 0);
+
+  const auto apply_with = [&](std::vector<LocalSubdomain> subdomains) {
+    SchwarzPrec<double> prec(config, L.A, SubdomainLayout{.overlap = computed.get_overlap(), .subdomains = std::move(subdomains)});
+    return apply_to_smooth_rhs(prec, L);
+  };
+  const auto both = apply_with({whole, unlayered});
+  const auto first = apply_with({whole});
+  const auto second = apply_with({unlayered});
+
+  double diff = 0;
+  {
+    const auto vb = both.host_view(ddm::read);
+    const auto v1 = first.host_view(ddm::read);
+    const auto v2 = second.host_view(ddm::read);
+    for (Index k = 0; k < both.size(); ++k) diff = std::max(diff, std::abs(vb[k] - v1[k] - v2[k]));
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &diff, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  t.check(diff < 1e-12, std::format("rank {}: with both local subdomains, the result differs from the sum by {}", mpi_rank(), diff));
+  return t;
+}
+
 /* A layout in which every rank owns an index that lies in none of its cores is rejected, on all ranks. Collective */
 TestSuite test_layout_check(const Laplacian& L)
 {
@@ -527,6 +564,7 @@ int main(int argc, char** argv)
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   const auto L = laplacian(16);
   t.subTest(test_layout_check(L));
+  t.subTest(test_whole_subdomain_in_layout(L));
   for (int overlap : {1, 2})
     for (int local_subdomains : {1, 3}) {
       t.subTest(test_given_layout(L, overlap, local_subdomains));
