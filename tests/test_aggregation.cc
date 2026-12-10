@@ -1,5 +1,5 @@
-// Tests of the aggregation of the multilevel methods: the block graph, its Graphviz output and the aggregates. Run on
-// 1, 2 and 4 ranks.
+// Tests of the aggregation of the multilevel methods: the block graph, its Graphviz output, the aggregates and their
+// hosts. Run on 1, 2 and 4 ranks.
 
 #include "ddm/aggregation.hh"
 #include "ddm/coarse_elements.hh"
@@ -11,6 +11,7 @@
 #include "laplacian.hh"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parallel/mpitraits.hh>
@@ -227,6 +228,57 @@ TestSuite test_aggregate_blocks(const Mat<double>& A, const CoarseSpaceCase& c, 
   t.check(again.count == aggregates.count && again.of_block == aggregates.of_block, std::format("rank {}: a second call gives other aggregates", rank));
   return t;
 }
+/* The host of every aggregate from the aggregates of all blocks, gathered: among the ranks that own a block of it, the
+ * one with the most vectors of it, the smallest of them if several have as many
+ */
+std::vector<int> expected_hosts(const CoarseSpace<double>& cs, const Aggregates& aggregates)
+{
+  const auto& numbering = cs.numbering();
+  const auto all = all_gather(aggregates.of_block);
+  std::vector<std::vector<Index>> vectors(aggregates.count, std::vector<Index>(mpi_size(), -1)); // -1: no block
+  for (Index b = 0; b < std::ssize(all); ++b) {
+    auto& v = vectors[all[b]][numbering.owner(b)];
+    v = std::max(v, Index{0}) + numbering.n_vectors(b);
+  }
+  std::vector<int> hosts(aggregates.count);
+  for (Index a = 0; a < aggregates.count; ++a) hosts[a] = static_cast<int>(std::ranges::max_element(vectors[a]) - vectors[a].begin()); // the first maximum
+  return hosts;
+}
+
+/* aggregate_hosts() for the aggregates of cs against expected_hosts(), on all ranks. Collective */
+TestSuite test_hosts(const CoarseSpace<double>& cs, const Aggregates& aggregates, const std::string& name)
+{
+  TestSuite t(std::format("aggregate_hosts, {}", name));
+  const auto hosts = aggregate_hosts(cs, aggregates);
+  const auto expected = expected_hosts(cs, aggregates);
+  t.check(hosts == expected, std::format("rank {}: the hosts are {}, expected {}", mpi_rank(), logger::join(hosts), logger::join(expected)));
+  return t;
+}
+
+/* aggregate_hosts() for hand-made aggregates of the blocks 3 r, 3 r + 1 and 3 r + 2 of every rank r:
+ * - aggregate 0: block 3 r of every rank, with 1 vector each. All ranks have as many, so rank 0 hosts it.
+ * - aggregate 1: block 3 r + 1 of every rank, with r + 1 vectors. The last rank has the most.
+ * - aggregate 2: block 3 r + 2 of every rank but the last, with 0 vectors, so rank 0 hosts it.
+ * - aggregate 3: block 3 r + 2 of the last rank, with 0 vectors. It hosts the aggregate, as no other rank has a block
+ *   of it, although it has no vectors of it either.
+ * Collective
+ */
+TestSuite test_hosts_by_hand(const Laplacian& L)
+{
+  const int rank = mpi_rank();
+  const int size = mpi_size();
+  const auto prec = schwarz(L.A, 1, 1);
+  std::vector<CoarseSpace<double>::Block> blocks;
+  for (Index k = 0; k < 3; ++k) blocks.push_back({{k}, std::make_shared<IstlMultiVec<double>>(1, std::array<Index, 3>{1, rank + 1, 0}[k])});
+  const CoarseSpace<double> cs(prec->get_overlap(), std::move(blocks));
+  const Aggregates aggregates{.count = 4, .of_block = {0, 1, rank == size - 1 ? 3 : 2}};
+
+  auto t = test_hosts(cs, aggregates, "by hand");
+  const std::vector<int> expected{0, size - 1, 0, size - 1};
+  if (size > 1) t.check(expected_hosts(cs, aggregates) == expected, std::format("rank {}: expected_hosts() is wrong", rank));
+  return t;
+}
+
 /* aggregate_blocks() with four blocks per aggregate on the block graph of 8 local subdomains per rank: ParMETIS gives
  * all ceil(blocks / 4) aggregates (see aggregate_blocks() for the small aggregates where it does not), with four
  * blocks each. Collective
@@ -304,12 +356,17 @@ int main(int argc, char** argv)
           if (c.harmonic() && mpi_size() == 1 && local_subdomains == 1) continue;
           const auto cs = coarse_space(c, fine, L.A);
           t.subTest(test_block_graph(*L.A, c, *cs, overlap, local_subdomains));
-          for (Index aggregate_size : {1, 2, 3, 16}) t.subTest(test_aggregate_blocks(*L.A, c, *cs, overlap, local_subdomains, aggregate_size));
+          for (Index aggregate_size : {1, 2, 3, 16}) {
+            t.subTest(test_aggregate_blocks(*L.A, c, *cs, overlap, local_subdomains, aggregate_size));
+            const auto aggregates = aggregate_blocks(*cs, graph_of(*L.A, *cs), aggregate_size);
+            t.subTest(test_hosts(*cs, aggregates, std::format("{}, overlap {}, {} local subdomains, aggregate size {}", c.name, overlap, local_subdomains, aggregate_size)));
+          }
         }
       }
   }
   t.subTest(test_remove_empty_aggregates());
   t.subTest(test_aggregate_weights(laplacian(16)));
+  t.subTest(test_hosts_by_hand(laplacian(16)));
   {
     const auto L = laplacian(16);
     const auto prec = schwarz(L.A, 2, 3);

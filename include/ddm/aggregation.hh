@@ -192,6 +192,39 @@ Aggregates aggregate_blocks(const CoarseSpace<T>& cs, const BlockGraph& graph, I
   return aggregates;
 }
 
+/** The host of every aggregate of cs (see aggregate_blocks()), the rank that will hold it on the next level: among the
+ *  ranks that own one of its blocks, the one with the most of its coarse basis vectors, the smallest of them if several
+ *  have as many. So a rank hosts at most as many aggregates as it owns blocks. Every rank gets the hosts of all
+ *  aggregates. Collective.
+ */
+template <class T>
+std::vector<int> aggregate_hosts(const CoarseSpace<T>& cs, const Aggregates& aggregates)
+{
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Aggregation", "hosts")};
+  const auto& numbering = cs.numbering();
+  const auto& comm = *cs.overlap()->comm;
+  const int rank = comm.rank();
+  const auto first_block = numbering.first_block(rank);
+  DDM_CHECK(std::ssize(aggregates.of_block) == numbering.n_blocks(rank), "aggregate_hosts: {} aggregates for {} blocks", aggregates.of_block.size(), numbering.n_blocks(rank));
+
+  // Our vectors of every aggregate, -1 if we own none of its blocks. MPI_MAXLOC picks the largest number and, for
+  // equal numbers, the smallest rank. The layout is the one of MPI_LONG_INT.
+  struct Share {
+    long vectors;
+    int rank;
+  };
+  std::vector<Share> shares(aggregates.count, Share{.vectors = -1, .rank = rank});
+  for (Index k = 0; k < std::ssize(aggregates.of_block); ++k) {
+    auto& share = shares[aggregates.of_block[k]];
+    share.vectors = std::max(share.vectors, 0L) + numbering.n_vectors(first_block + k);
+  }
+  MPI_Allreduce(MPI_IN_PLACE, shares.data(), aggregates.count, MPI_LONG_INT, MPI_MAXLOC, comm.communication_pattern().communicator());
+
+  std::vector<int> hosts(aggregates.count);
+  std::ranges::transform(shares, hosts.begin(), &Share::rank);
+  return hosts;
+}
+
 /** Writes the block graph of all ranks in the Graphviz format to filename, on rank 0 of the communicator of cs; draw
  *  it e.g. with `neato -Tpdf filename -o graph.pdf`. Every block is a vertex labelled with its id and its owner rank.
  *  It is filled with a colour per owner rank, or per aggregate if aggregates (the aggregate of each of our blocks) is
