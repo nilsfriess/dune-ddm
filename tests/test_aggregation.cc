@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <dune/common/exceptions.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parallel/mpitraits.hh>
 #include <dune/common/test/testsuite.hh>
@@ -262,7 +263,8 @@ TestSuite test_hosts(const CoarseSpace<double>& cs, const Aggregates& aggregates
  * - aggregate 2: block 3 r + 2 of every rank but the last, with 0 vectors, so rank 0 hosts it.
  * - aggregate 3: block 3 r + 2 of the last rank, with 0 vectors. It hosts the aggregate, as no other rank has a block
  *   of it, although it has no vectors of it either.
- * Collective
+ * On one rank, there is no aggregate 2 (it would be empty), and aggregate 3 is aggregate 2.
+ * An aggregate without blocks is rejected on all ranks. Collective
  */
 TestSuite test_hosts_by_hand(const Laplacian& L)
 {
@@ -272,11 +274,22 @@ TestSuite test_hosts_by_hand(const Laplacian& L)
   std::vector<CoarseSpace<double>::Block> blocks;
   for (Index k = 0; k < 3; ++k) blocks.push_back({{k}, std::make_shared<IstlMultiVec<double>>(1, std::array<Index, 3>{1, rank + 1, 0}[k])});
   const CoarseSpace<double> cs(prec->get_overlap(), std::move(blocks));
-  const Aggregates aggregates{.count = 4, .of_block = {0, 1, rank == size - 1 ? 3 : 2}};
+  const Index count = size > 1 ? 4 : 3;
+  const Aggregates aggregates{.count = count, .of_block = {0, 1, rank == size - 1 ? count - 1 : 2}};
 
   auto t = test_hosts(cs, aggregates, "by hand");
-  const std::vector<int> expected{0, size - 1, 0, size - 1};
-  if (size > 1) t.check(expected_hosts(cs, aggregates) == expected, std::format("rank {}: expected_hosts() is wrong", rank));
+  const auto expected = size > 1 ? std::vector<int>{0, size - 1, 0, size - 1} : std::vector<int>{0, 0, 0};
+  t.check(expected_hosts(cs, aggregates) == expected, std::format("rank {}: expected_hosts() is wrong", rank));
+
+  // Aggregate 2 without blocks
+  bool threw = false;
+  try {
+    aggregate_hosts(cs, Aggregates{.count = 4, .of_block = {0, 1, 3}});
+  }
+  catch (const Dune::InvalidStateException&) {
+    threw = true;
+  }
+  t.check(threw, std::format("rank {}: an aggregate without blocks got a host", rank));
   return t;
 }
 

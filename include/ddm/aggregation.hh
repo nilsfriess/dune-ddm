@@ -196,7 +196,7 @@ Aggregates aggregate_blocks(const CoarseSpace<T>& cs, const BlockGraph& graph, I
 /** The host of every aggregate of cs (see aggregate_blocks()), the rank that will hold it on the next level: among the
  *  ranks that own one of its blocks, the one with the most of its coarse basis vectors, the smallest of them if several
  *  have as many. So a rank hosts at most as many aggregates as it owns blocks. Every rank gets the hosts of all
- *  aggregates. Collective.
+ *  aggregates. Throws on all ranks if an aggregate has no blocks. Collective.
  */
 template <class T>
 std::vector<int> aggregate_hosts(const CoarseSpace<T>& cs, const Aggregates& aggregates)
@@ -220,6 +220,10 @@ std::vector<int> aggregate_hosts(const CoarseSpace<T>& cs, const Aggregates& agg
     share.vectors = std::max(share.vectors, 0L) + numbering.n_vectors(first_block + k);
   }
   MPI_Allreduce(MPI_IN_PLACE, shares.data(), aggregates.count, MPI_LONG_INT, MPI_MAXLOC, comm.communication_pattern().communicator());
+
+  // All ranks see the same shares, so they all throw
+  const auto empty = std::ranges::find(shares, -1L, &Share::vectors);
+  DDM_CHECK(empty == shares.end(), "aggregate_hosts: aggregate {} has no blocks", empty - shares.begin());
 
   std::vector<int> hosts(aggregates.count);
   std::ranges::transform(shares, hosts.begin(), &Share::rank);
