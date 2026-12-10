@@ -25,13 +25,6 @@ using namespace ddm;
 using namespace ddm::testing;
 using Dune::TestSuite;
 
-int mpi_size()
-{
-  int size = 1;
-  MPI_Comm_size(MPI_COMM_WORLD, &size);
-  return size;
-}
-
 // BlockNumbering::owner() on a hand-made numbering in which rank 1 has no blocks
 TestSuite test_owner()
 {

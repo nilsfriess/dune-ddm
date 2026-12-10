@@ -24,9 +24,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <dune/common/parallel/mpitraits.hh>
 #include <dune/common/parametertree.hh>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +39,27 @@ inline int mpi_rank()
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank;
+}
+
+inline int mpi_size()
+{
+  int size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  return size;
+}
+
+// The concatenation of v over all ranks, in rank order, on all ranks. Collective
+inline std::vector<Index> all_gather(const std::vector<Index>& v)
+{
+  const auto index_type = Dune::MPITraits<Index>::getType();
+  const int n = std::ssize(v);
+  std::vector<int> counts(mpi_size());
+  MPI_Allgather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+  std::vector<int> displs(counts.size());
+  std::exclusive_scan(counts.begin(), counts.end(), displs.begin(), 0);
+  std::vector<Index> all(displs.back() + counts.back());
+  MPI_Allgatherv(v.data(), n, index_type, all.data(), counts.data(), displs.data(), index_type, MPI_COMM_WORLD);
+  return all;
 }
 
 /** A Q1 Laplacian on the unit square with n x n square elements and Dirichlet conditions on the left edge.
