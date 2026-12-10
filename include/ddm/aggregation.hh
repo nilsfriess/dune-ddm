@@ -15,6 +15,7 @@
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
 #include "ddm/sparse_exchange.hh"
+#include "parmetis.h"
 
 #include <algorithm>
 #include <compare>
@@ -99,6 +100,96 @@ BlockGraph block_graph(const CoarseSpace<T>& cs, const ElementKeys& keys)
     graph.xadj.push_back(std::ssize(graph.adjncy));
   }
   return graph;
+}
+
+/** A partition of the blocks of all ranks into aggregates, see aggregate_blocks(). Every rank holds the aggregate of
+ *  each of its blocks, in the order of the blocks. The aggregates are numbered 0, ..., count - 1 and none is empty.
+ */
+struct Aggregates {
+  Index count = 0;
+  std::vector<Index> of_block;
+};
+
+namespace detail {
+/** Renumbers the aggregates in aggregate_of (the aggregate of each of our blocks, in [0, n_parts)) so that the
+ *  non-empty ones of all ranks become 0, 1, ..., in their order, and returns their number. Collective.
+ */
+inline Index remove_empty_aggregates(std::vector<Index>& aggregate_of, Index n_parts, MPI_Comm comm)
+{
+  std::vector<Index> blocks(n_parts, 0);
+  for (auto a : aggregate_of) {
+    DDM_ASSERT(0 <= a && a < n_parts, "remove_empty_aggregates: aggregate {} is not in [0, {})", a, n_parts);
+    ++blocks[a];
+  }
+  MPI_Allreduce(MPI_IN_PLACE, blocks.data(), n_parts, Dune::MPITraits<Index>::getType(), MPI_SUM, comm);
+
+  std::vector<Index> new_number(n_parts, -1);
+  Index count = 0;
+  for (Index a = 0; a < n_parts; ++a)
+    if (blocks[a] > 0) new_number[a] = count++;
+  for (auto& a : aggregate_of) a = new_number[a];
+  return count;
+}
+} // namespace detail
+
+/** Partitions the blocks of all ranks into aggregates of about aggregate_size blocks with ParMETIS, on the block graph
+ *  graph of cs (see block_graph()). ParMETIS balances the number of coarse basis vectors of the aggregates (the vertex
+ *  weight of a block is its number of vectors) and cuts few edges. With aggregate size 1, every block is an aggregate
+ *  (aggregate = block id). Every rank needs at least one block. The result only depends on the input and the number
+ *  of ranks. Collective.
+ *
+ *  ParMETIS may return empty parts; these are removed, so there can be fewer than ceil(blocks / aggregate_size)
+ *  aggregates. This happens for aggregates of two or three blocks, or graphs of a few blocks: ParMETIS partitions
+ *  graphs of less than 10000 vertices with METIS's k-way method, which then often leaves parts empty (16 blocks in a
+ *  4 x 4 grid, aggregate size 2: 3 instead of 8 aggregates). From four blocks per aggregate on, it gives all of them.
+ *
+ *  An aggregate need not be connected in the block graph.
+ */
+template <class T>
+Aggregates aggregate_blocks(const CoarseSpace<T>& cs, const BlockGraph& graph, Index aggregate_size)
+{
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Aggregation", "partition")};
+  const auto& numbering = cs.numbering();
+  const auto& comm = *cs.overlap()->comm;
+  MPI_Comm mpi_comm = comm.communication_pattern().communicator();
+  const int rank = comm.rank();
+  const auto first_block = numbering.first_block(rank);
+  const auto n_blocks = numbering.n_blocks(rank);
+  const auto n_total = numbering.block_offsets.back();
+  DDM_CHECK(aggregate_size > 0, "aggregate_blocks: the aggregate size is {}, it has to be positive", aggregate_size);
+  DDM_CHECK(n_blocks > 0, "aggregate_blocks: rank {} has no blocks, but ParMETIS needs at least one vertex on every rank", rank);
+  DDM_CHECK(numbering.vector_offsets.back() > 0, "aggregate_blocks: the coarse space is empty");
+
+  if (aggregate_size == 1) {
+    Aggregates aggregates{.count = n_total, .of_block = std::vector<Index>(n_blocks)};
+    std::iota(aggregates.of_block.begin(), aggregates.of_block.end(), first_block);
+    return aggregates;
+  }
+
+  // ParMETIS's index type idx_t need not be Index
+  std::vector<idx_t> vtxdist(numbering.block_offsets.begin(), numbering.block_offsets.end());
+  std::vector<idx_t> xadj(graph.xadj.begin(), graph.xadj.end());
+  std::vector<idx_t> adjncy(graph.adjncy.begin(), graph.adjncy.end());
+  adjncy.push_back(0); // not part of the graph: ParMETIS rejects a null pointer, which data() of an empty vector may be
+  std::vector<idx_t> vwgt(n_blocks);
+  for (Index k = 0; k < n_blocks; ++k) vwgt[k] = numbering.n_vectors(first_block + k);
+
+  idx_t wgtflag = 2; // vertex weights only
+  idx_t numflag = 0;
+  idx_t ncon = 1;
+  idx_t nparts = (n_total + aggregate_size - 1) / aggregate_size;
+  std::vector<real_t> tpwgts(nparts, real_t(1) / real_t(nparts));
+  real_t ubvec = 1.05;
+  idx_t options[3] = {0, 0, 0}; // the defaults, with a fixed seed
+  idx_t edgecut = 0;
+  std::vector<idx_t> part(n_blocks);
+  const auto status =
+      ParMETIS_V3_PartKway(vtxdist.data(), xadj.data(), adjncy.data(), vwgt.data(), nullptr, &wgtflag, &numflag, &ncon, &nparts, tpwgts.data(), &ubvec, options, &edgecut, part.data(), &mpi_comm);
+  DDM_CHECK(status == METIS_OK, "aggregate_blocks: ParMETIS_V3_PartKway failed");
+
+  Aggregates aggregates{.count = 0, .of_block = std::vector<Index>(part.begin(), part.end())};
+  aggregates.count = detail::remove_empty_aggregates(aggregates.of_block, nparts, mpi_comm);
+  return aggregates;
 }
 
 /** Writes the block graph of all ranks in the Graphviz format to filename, on rank 0 of the communicator of cs; draw
