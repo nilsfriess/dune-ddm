@@ -18,7 +18,15 @@
 
 #include <algorithm>
 #include <compare>
+#include <dune/common/parallel/mpitraits.hh>
+#include <format>
+#include <fstream>
 #include <map>
+#include <mpi.h>
+#include <numeric>
+#include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace ddm {
@@ -91,5 +99,56 @@ BlockGraph block_graph(const CoarseSpace<T>& cs, const ElementKeys& keys)
     graph.xadj.push_back(std::ssize(graph.adjncy));
   }
   return graph;
+}
+
+/** Writes the block graph of all ranks in the Graphviz format to filename, on rank 0 of the communicator of cs; draw
+ *  it e.g. with `neato -Tpdf filename -o graph.pdf`. Every block is a vertex labelled with its id and its owner rank.
+ *  It is filled with a colour per owner rank, or per aggregate if aggregates (the aggregate of each of our blocks) is
+ *  given; the 12 colours of the scheme set312 repeat. Meant for small graphs. Collective.
+ */
+template <class T>
+void write_block_graph_dot(const CoarseSpace<T>& cs, const BlockGraph& graph, const std::string& filename, std::span<const Index> aggregates = {})
+{
+  const auto& numbering = cs.numbering();
+  const auto& comm = *cs.overlap()->comm;
+  MPI_Comm mpi_comm = comm.communication_pattern().communicator();
+  const auto index_type = Dune::MPITraits<Index>::getType();
+  const int rank = comm.rank();
+  const auto n_blocks = numbering.n_blocks(rank);
+  DDM_CHECK(aggregates.empty() || std::ssize(aggregates) == n_blocks, "write_block_graph_dot: {} aggregates for {} blocks", aggregates.size(), n_blocks);
+
+  // Our blocks, one after the other: the colour, the number of neighbours and the neighbours
+  std::vector<Index> local;
+  for (Index k = 0; k < n_blocks; ++k) {
+    local.push_back(aggregates.empty() ? rank : aggregates[k]);
+    local.push_back(graph.xadj[k + 1] - graph.xadj[k]);
+    local.insert(local.end(), graph.adjncy.begin() + graph.xadj[k], graph.adjncy.begin() + graph.xadj[k + 1]);
+  }
+
+  const int local_size = std::ssize(local);
+  std::vector<int> sizes(rank == 0 ? comm.size() : 0);
+  MPI_Gather(&local_size, 1, MPI_INT, sizes.data(), 1, MPI_INT, 0, mpi_comm);
+  std::vector<int> displs(sizes.size());
+  std::exclusive_scan(sizes.begin(), sizes.end(), displs.begin(), 0);
+  std::vector<Index> all(rank == 0 ? displs.back() + sizes.back() : 0);
+  MPI_Gatherv(local.data(), local_size, index_type, all.data(), sizes.data(), displs.data(), index_type, 0, mpi_comm);
+  if (rank != 0) return;
+
+  std::ofstream out(filename);
+  DDM_CHECK(out.good(), "write_block_graph_dot: cannot write {}", filename);
+  out << "graph blocks {\n  node [style=filled, colorscheme=set312];\n";
+
+  // The blocks arrive in rank order, which is the order of their ids. Every edge is written once, from its smaller
+  // block.
+  std::vector<std::pair<Index, Index>> edges;
+  for (Index b = 0, k = 0; b < numbering.block_offsets.back(); ++b) {
+    const auto colour = all[k++];
+    const auto n = all[k++];
+    out << std::format("  {} [label=\"{}\\nrank {}\", fillcolor={}];\n", b, b, numbering.owner(b), colour % 12 + 1);
+    for (Index m = 0; m < n; ++m, ++k)
+      if (b < all[k]) edges.emplace_back(b, all[k]);
+  }
+  for (const auto& [i, j] : edges) out << std::format("  {} -- {};\n", i, j);
+  out << "}\n";
 }
 } // namespace ddm

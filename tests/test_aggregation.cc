@@ -1,4 +1,5 @@
-// Tests of the aggregation of the multilevel methods: the block graph. Run on 1, 2 and 4 ranks.
+// Tests of the aggregation of the multilevel methods: the block graph and its Graphviz output. Run on 1, 2 and 4
+// ranks.
 
 #include "ddm/aggregation.hh"
 #include "ddm/coarse_elements.hh"
@@ -8,14 +9,18 @@
 #include "ddm/logger.hh"
 #include "laplacian.hh"
 
+#include <algorithm>
 #include <cstddef>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parallel/mpitraits.hh>
 #include <dune/common/test/testsuite.hh>
 #include <format>
+#include <fstream>
+#include <functional>
 #include <mpi.h>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -108,6 +113,55 @@ TestSuite test_block_graph(const Mat<double>& A, const CoarseSpaceCase& c, const
   t.check(n_total == 1 || edges > 0, std::format("rank {}: {} blocks, but no edges", rank, n_total));
   return t;
 }
+/* write_block_graph_dot() for the coarse space cs: on rank 0, the file has one vertex per block, labelled with the
+ * block and its owner rank, one line per undirected edge, and the vertices are coloured by owner rank, or by aggregate
+ * if the aggregates are given. Collective
+ */
+TestSuite test_write_block_graph_dot(const Mat<double>& A, const CoarseSpace<double>& cs)
+{
+  TestSuite t("write_block_graph_dot");
+  const int rank = mpi_rank();
+  const auto& numbering = cs.numbering();
+  const auto n_total = numbering.block_offsets.back();
+  const auto graph = block_graph(cs, element_keys(A, detail::nonzero_rows(cs, detail::neighbour_basis(cs))));
+  long edges = std::ssize(graph.adjncy);
+  MPI_Allreduce(MPI_IN_PLACE, &edges, 1, MPI_LONG, MPI_SUM, MPI_COMM_WORLD);
+  edges /= 2; // every edge is in the lists of both its blocks
+
+  // Some aggregates, to check the colours: two consecutive blocks each
+  std::vector<Index> aggregates(numbering.n_blocks(rank));
+  for (Index k = 0; k < std::ssize(aggregates); ++k) aggregates[k] = (numbering.first_block(rank) + k) / 2;
+
+  const std::string by_rank = "test_aggregation_by_rank.dot";
+  const std::string by_aggregate = "test_aggregation_by_aggregate.dot";
+  write_block_graph_dot(cs, graph, by_rank);
+  write_block_graph_dot(cs, graph, by_aggregate, aggregates);
+  if (rank != 0) return t;
+
+  for (const auto& [file, colour_of] : {std::pair{by_rank, std::function<Index(Index)>{[&](Index b) {
+                                                    return Index{numbering.owner(b)};
+                                                  }}},
+                                        std::pair{by_aggregate, std::function<Index(Index)>{[](Index b) {
+                                                    return b / 2;
+                                                  }}}}) {
+    std::ifstream in(file);
+    t.require(in.good(), std::format("{} cannot be read", file));
+    std::stringstream content;
+    content << in.rdbuf();
+    const auto text = content.str();
+
+    long edge_lines = 0;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) edge_lines += line.find(" -- ") != std::string::npos ? 1 : 0;
+    t.check(edge_lines == edges, std::format("{}: {} edges, expected {}", file, edge_lines, edges));
+
+    for (Index b = 0; b < n_total; ++b) {
+      const auto vertex = std::format("  {} [label=\"{}\\nrank {}\", fillcolor={}];", b, b, numbering.owner(b), colour_of(b) % 12 + 1);
+      t.check(text.find(vertex) != std::string::npos, std::format("{}: the vertex line '{}' is missing", file, vertex));
+    }
+  }
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -134,6 +188,13 @@ int main(int argc, char** argv)
           t.subTest(test_block_graph(*L.A, c, *coarse_space(c, fine, L.A), overlap, local_subdomains));
         }
       }
+  }
+  {
+    const auto L = laplacian(16);
+    const auto prec = schwarz(L.A, 2, 3);
+    const auto fine = fine_level(*prec);
+    const auto geneo = std::ranges::find(coarse_space_cases, "geneo", &CoarseSpaceCase::name);
+    t.subTest(test_write_block_graph_dot(*L.A, *coarse_space(*geneo, fine, L.A)));
   }
   return t.exit();
 }
