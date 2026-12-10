@@ -103,12 +103,16 @@ BlockGraph block_graph(const CoarseSpace<T>& cs, const ElementKeys& keys)
   return graph;
 }
 
-/** A partition of the blocks of all ranks into aggregates, see aggregate_blocks(). Every rank holds the aggregate of
- *  each of its blocks, in the order of the blocks. The aggregates are numbered 0, ..., count - 1 and none is empty.
+/** A partition of the blocks of all ranks into aggregates, the subdomains of the next level (see aggregate_blocks()).
+ *  It is distributed like the blocks: every rank only knows the aggregates of its own blocks. The hosts of the
+ *  aggregates are not part of it (see aggregate_hosts()).
+ *
+ *  Example: rank 0 has the blocks 0 and 1, rank 1 the blocks 2, 3 and 4, and the aggregates are {0, 2} and {1, 3, 4}.
+ *  Then count is 2 on both ranks, of_block is [0, 1] on rank 0 and [0, 1, 1] on rank 1.
  */
 struct Aggregates {
-  Index count = 0;
-  std::vector<Index> of_block;
+  Index count = 0;             ///< the number of aggregates of all ranks, the same on every rank; they are numbered 0, ..., count - 1 and none is empty
+  std::vector<Index> of_block; ///< the aggregate of each of our blocks: of_block[k] is the one of block numbering.first_block(rank) + k
 };
 
 namespace detail {
