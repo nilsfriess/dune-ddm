@@ -22,6 +22,8 @@
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
 #include "ddm/sparse_exchange.hh"
+#include "ddm/vec/host_view.hh"
+#include "ddm/vec/vec.hh"
 
 #include <algorithm>
 #include <cstddef>
@@ -29,7 +31,10 @@
 #include <map>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace ddm {
@@ -248,4 +253,99 @@ std::shared_ptr<Mat<T>> next_level_matrix(const Dune::ParameterTree& config,
   M->set_element_blocks(std::move(local_elements));
   return M;
 }
+
+/** Moves coarse vectors between a level and the next one (see next_level_matrix()). On the level, a coarse vector is
+ *  distributed by blocks: every rank holds the coefficients of the vectors of its blocks, as CoarseCorrection holds
+ *  its part of R_0 r. On the next level, it is a consistent vector of the next level's matrix, on the hosts.
+ *
+ *  Both directions run on a Communication on the level's communicator, whose indices are the vectors of all blocks:
+ *  every rank holds the vectors of its blocks, and every host also the local indices of the next level. The owner of a
+ *  vector is the owner of its block. to_next() is a broadcast from the owners to the holders on the next level,
+ *  from_next() a reverse broadcast, in which the owner keeps one of the values of the holders on the next level; they
+ *  are all the same, as the next level's vectors are consistent.
+ */
+template <class T>
+class LevelTransfer {
+public:
+  // cs is the coarse space of the level, next the matrix of the next level, nullptr on the ranks that host no
+  // aggregate. Collective on the level's communicator
+  LevelTransfer(const CoarseSpace<T>& cs, const Mat<T>* next)
+      : has_next_(next != nullptr)
+      , event_(Logger::get().registerOrGetEvent("Coarse level", "transfer"))
+  {
+    const auto& numbering = cs.numbering();
+    const auto& comm = *cs.overlap()->comm;
+    const int rank = comm.rank();
+    const auto first = numbering.first_vector(numbering.first_block(rank));
+    const auto n_ours = numbering.first_vector(numbering.first_block(rank + 1)) - first;
+
+    // The vectors we hold: those of our blocks and the local indices of the next level, ascending
+    std::vector<Index> gids(n_ours);
+    std::iota(gids.begin(), gids.end(), first);
+    if (next)
+      for (const auto& node : next->communication()->roots()) gids.push_back(node.gid);
+    std::ranges::sort(gids);
+    gids.erase(std::ranges::unique(gids).begin(), gids.end());
+    const auto position = [&](Index gid) {
+      return Index(std::ranges::lower_bound(gids, gid) - gids.begin());
+    };
+
+    std::vector<CommunicationNodes> roots;
+    roots.reserve(gids.size());
+    for (auto gid : gids) roots.push_back({.rank = numbering.owner(numbering.block_of_vector(gid)), .gid = gid});
+    comm_ = std::make_shared<Communication>(comm.communication_pattern().communicator(), roots);
+    work_.emplace(create_vec<T>(Dune::ParameterTree{}, std::ssize(gids)));
+
+    ours_.resize(n_ours);
+    for (Index k = 0; k < n_ours; ++k) ours_[k] = position(first + k);
+    if (next)
+      for (const auto& node : next->communication()->roots()) next_.push_back(position(node.gid));
+  }
+
+  // ours holds the coefficients of the vectors of our blocks; gives next (on the hosts, nullptr elsewhere) the
+  // coefficient of each of its local indices. Collective on the level's communicator
+  void to_next(const Vec<T>& ours, Vec<T>* next)
+  {
+    Logger::ScopedLog sl{event_};
+    DDM_CHECK(ours.size() == std::ssize(ours_) && (next != nullptr) == has_next_ && (!next || next->size() == std::ssize(next_)),
+              "LevelTransfer::to_next: vectors of the wrong sizes, or a vector of the next level on a rank that hosts no aggregate");
+    {
+      auto work = work_->host_view(write);
+      const auto view = ours.host_view(read);
+      for (std::size_t k = 0; k < ours_.size(); ++k) work[ours_[k]] = view[k];
+    }
+    comm_->broadcast(*work_);
+    if (next) {
+      auto view = next->host_view(write);
+      const auto work = std::as_const(*work_).host_view(read);
+      for (std::size_t i = 0; i < next_.size(); ++i) view[i] = work[next_[i]];
+    }
+  }
+
+  // next is a consistent vector of the next level (on the hosts, nullptr elsewhere); gives ours its values at the
+  // vectors of our blocks. Collective on the level's communicator
+  void from_next(const Vec<T>* next, Vec<T>& ours)
+  {
+    Logger::ScopedLog sl{event_};
+    DDM_CHECK(ours.size() == std::ssize(ours_) && (next != nullptr) == has_next_ && (!next || next->size() == std::ssize(next_)),
+              "LevelTransfer::from_next: vectors of the wrong sizes, or a vector of the next level on a rank that hosts no aggregate");
+    if (next) {
+      auto work = work_->host_view(write);
+      const auto view = next->host_view(read);
+      for (std::size_t i = 0; i < next_.size(); ++i) work[next_[i]] = view[i];
+    }
+    comm_->broadcast(*work_, Direction::reverse);
+    auto view = ours.host_view(write);
+    const auto work = std::as_const(*work_).host_view(read);
+    for (std::size_t k = 0; k < ours_.size(); ++k) view[k] = work[ours_[k]];
+  }
+
+private:
+  bool has_next_;
+  Logger::Event* event_;
+  std::shared_ptr<Communication> comm_; ///< on the vectors of all blocks, owned by the owners of the blocks
+  std::optional<Vec<T>> work_;          ///< a vector of comm_
+  std::vector<Index> ours_;             ///< the position in work_ of every vector of our blocks
+  std::vector<Index> next_;             ///< the position in work_ of every local index of the next level
+};
 } // namespace ddm

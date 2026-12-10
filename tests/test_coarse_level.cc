@@ -1,5 +1,5 @@
 // Tests of the next level of the multilevel methods: the coarse elements on the hosts, the blocks of the aggregates on
-// the hosts and the matrix of the next level. Run on 1, 2 and 4 ranks.
+// the hosts, the matrix of the next level and the transfer of vectors to and from it. Run on 1, 2 and 4 ranks.
 
 #include "ddm/aggregation.hh"
 #include "ddm/coarse_elements.hh"
@@ -11,6 +11,7 @@
 #include "ddm/logger.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/unique_comm.hh"
+#include "ddm/vec/vec.hh"
 #include "laplacian.hh"
 
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <memory>
 #include <mpi.h>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <string>
@@ -195,9 +197,6 @@ TestSuite test_next_level_matrix(const FineLevel<double>& fine, const Mat<double
           std::format("rank {}: rank {} of {} on the next level, expected {} of the {} hosts", rank, comm.rank(), comm.size(), std::ranges::distance(distinct.begin(), distinct.find(rank)),
                       distinct.size()));
   const auto& roots = comm.roots();
-  const auto block_of_vector = [&](Index v) {
-    return Index(std::ranges::upper_bound(numbering.vector_offsets, v) - numbering.vector_offsets.begin() - 1);
-  };
   std::set<Index> expected_blocks_held;
   for (const auto& key : level.hosted.keys) expected_blocks_held.insert(key.begin(), key.end());
   for (const auto& [aggregate, bs] : expected_blocks) expected_blocks_held.insert(bs.begin(), bs.end());
@@ -208,7 +207,7 @@ TestSuite test_next_level_matrix(const FineLevel<double>& fine, const Mat<double
   int wrong_owners = 0;
   for (const auto& node : roots) {
     gids.push_back(node.gid);
-    const auto b = block_of_vector(node.gid);
+    const auto b = numbering.block_of_vector(node.gid);
     if (node.rank != std::ranges::distance(distinct.begin(), distinct.find(host_of(b)))) ++wrong_owners;
   }
   t.check(gids == expected_gids, std::format("rank {}: {} local indices with the global ids {}, expected {}", rank, gids.size(), logger::join(gids), logger::join(expected_gids)));
@@ -249,6 +248,64 @@ TestSuite test_next_level_matrix(const FineLevel<double>& fine, const Mat<double
   t.check(difference <= 1e-12 * std::max(size, 1.0), std::format("rank {}: the matrix applied to a vector differs from P^T A P by up to {}, the result is up to {}", rank, difference, size));
   return t;
 }
+/* LevelTransfer for the coarse space cs of case c on the fine level fine, with aggregates of aggregate_size blocks:
+ * to_next() gives every holder of a vector on the next level our coefficient of it, from_next() gives us the value of
+ * the next level's vector at the vectors of our blocks. The values are functions of the global vector number.
+ * Collective
+ */
+TestSuite test_level_transfer(const Mat<double>& A, const CoarseSpaceCase& c, const CoarseSpace<double>& cs, int overlap, int local_subdomains, Index aggregate_size)
+{
+  TestSuite t(std::format("level transfer, {}, overlap {}, {} local subdomains, aggregate size {}", c.name, overlap, local_subdomains, aggregate_size));
+  const int rank = mpi_rank();
+  const auto& numbering = cs.numbering();
+  const auto level = coarse_level(A, cs, aggregate_size);
+  std::shared_ptr<Mat<double>> M;
+  {
+    const auto next = split_hosts(MPI_COMM_WORLD, level.hosts);
+    M = next_level_matrix(Dune::ParameterTree{}, cs, level.hosted, hosted_blocks(cs, level.aggregates, level.hosts), level.hosts, next.get());
+  }
+  LevelTransfer<double> transfer(cs, M.get());
+
+  // Our part of a coarse vector: the coefficients of the vectors of our blocks
+  const auto first = numbering.first_vector(numbering.first_block(rank));
+  const auto n_ours = numbering.first_vector(numbering.first_block(rank + 1)) - first;
+  const auto f = [](Index gid) {
+    return 1.0 + 0.5 * static_cast<double>(gid);
+  };
+  const auto g = [](Index gid) {
+    return -2.0 + std::cos(static_cast<double>(gid));
+  };
+
+  auto ours = create_vec<double>(Dune::ParameterTree{}, n_ours);
+  {
+    auto view = ours.host_view(ddm::write);
+    for (Index k = 0; k < n_ours; ++k) view[k] = f(first + k);
+  }
+  std::optional<Vec<double>> next;
+  if (M) next.emplace(M->create_domain_vector());
+  transfer.to_next(ours, next ? &*next : nullptr);
+  if (M) {
+    const auto& roots = M->communication()->roots();
+    {
+      const auto view = std::as_const(*next).host_view(ddm::read);
+      int wrong = 0;
+      for (Index i = 0; i < next->size(); ++i) wrong += view[i] != f(roots[i].gid) ? 1 : 0;
+      t.check(wrong == 0, std::format("rank {}: to_next() gives {} of {} local indices of the next level a wrong value", rank, wrong, next->size()));
+    }
+    auto view = next->host_view(ddm::write);
+    for (Index i = 0; i < next->size(); ++i) view[i] = g(roots[i].gid);
+  }
+  ours.zero();
+  transfer.from_next(next ? &*next : nullptr, ours);
+  {
+    const auto view = ours.host_view(ddm::read);
+    int wrong = 0;
+    for (Index k = 0; k < n_ours; ++k) wrong += view[k] != g(first + k) ? 1 : 0;
+    t.check(wrong == 0, std::format("rank {}: from_next() gives {} of our {} coefficients a wrong value", rank, wrong, n_ours));
+  }
+  return t;
+}
+
 /* next_level_matrix() holds the vectors of the blocks of the hosted aggregates also if they are in none of the keys
  * of its coarse elements: with every block its own aggregate (so every rank hosts its blocks) and no coarse elements,
  * the local indices are the vectors of our blocks, all owned by us, and there are no element blocks. Collective
@@ -304,6 +361,7 @@ int main(int argc, char** argv)
         for (Index aggregate_size : {1, 2, 16}) {
           t.subTest(test_coarse_elements_on_hosts(fine, *L.A, c, *cs, overlap, local_subdomains, aggregate_size));
           t.subTest(test_next_level_matrix(fine, *L.A, c, *cs, overlap, local_subdomains, aggregate_size));
+          t.subTest(test_level_transfer(*L.A, c, *cs, overlap, local_subdomains, aggregate_size));
         }
       }
     }

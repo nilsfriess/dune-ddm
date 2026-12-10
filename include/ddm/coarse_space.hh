@@ -51,6 +51,13 @@ struct BlockNumbering {
   {
     return std::ranges::upper_bound(block_offsets, block) - block_offsets.begin() - 1;
   }
+
+  // The block the vector belongs to: the last block whose first vector is <= vector (blocks without vectors are
+  // skipped like ranks in owner())
+  Index block_of_vector(Index vector) const
+  {
+    return std::ranges::upper_bound(vector_offsets, vector) - vector_offsets.begin() - 1;
+  }
 };
 
 namespace detail {

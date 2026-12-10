@@ -28,10 +28,16 @@ using Dune::TestSuite;
 // BlockNumbering::owner() on a hand-made numbering in which rank 1 has no blocks
 TestSuite test_owner()
 {
-  TestSuite t("owner");
+  TestSuite t("owner and block_of_vector");
   const BlockNumbering numbering{.block_offsets = {0, 2, 2, 3}, .vector_offsets = {0, 3, 7, 12}};
   const std::vector<int> owners{0, 0, 2}; // of the blocks 0, 1, 2
   for (Index b = 0; b < 3; ++b) t.check(numbering.owner(b) == owners[b], std::format("block {} belongs to rank {}, but owner() says {}", b, owners[b], numbering.owner(b)));
+
+  // The vectors of the blocks, with an empty block 1
+  const BlockNumbering with_empty{.block_offsets = {0, 3}, .vector_offsets = {0, 2, 2, 5}};
+  const std::vector<Index> blocks{0, 0, 2, 2, 2}; // of the vectors 0, ..., 4
+  for (Index v = 0; v < 5; ++v)
+    t.check(with_empty.block_of_vector(v) == blocks[v], std::format("vector {} belongs to block {}, but block_of_vector() says {}", v, blocks[v], with_empty.block_of_vector(v)));
   return t;
 }
 
