@@ -21,6 +21,8 @@
 #include "ddm/mat/assembly.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
+#include "ddm/overlap.hh"
+#include "ddm/region.hh"
 #include "ddm/sparse_exchange.hh"
 #include "ddm/vec/host_view.hh"
 #include "ddm/vec/vec.hh"
@@ -275,6 +277,71 @@ std::shared_ptr<Mat<T>> next_level_matrix(const Dune::ParameterTree& config,
   }
   M->assemble();
   return M;
+}
+
+/** The subdomains of the next level on a host: one local subdomain per aggregate it hosts, in the order of the
+ *  aggregates, on the overlapping index set of `M` with `layers` layers (see extend_overlap()). Every coarse element
+ *  couples all vectors of its blocks, so the layers consist of whole blocks.
+ *
+ *  The local subdomains come from a partition of the local indices of `M` (see local_subdomains_from_partition()), one
+ *  part per aggregate: the vectors of our blocks belong to the part of their block's aggregate, the vectors of a block
+ *  of another host (which is in the key of one of our coarse elements) to the smallest part among our blocks in the
+ *  keys of our coarse elements that contain it. So the own indices of a local subdomain are the vectors of the blocks
+ *  of its aggregate.
+ *
+ *  Only on the hosts, collective on the communicator of `M`.
+ *
+ *  @param M the matrix of the next level (see next_level_matrix())
+ *  @param layers the number of layers of the overlap on the next level
+ *  @param numbering the numbering of the blocks and vectors of the level (see CoarseSpace::numbering())
+ *  @param hosted the coarse elements this rank hosts (see coarse_elements_on_hosts())
+ *  @param blocks aggregate -> its blocks, for every aggregate this rank hosts (see hosted_blocks())
+ */
+template <class T>
+SubdomainLayout next_level_layout(const Mat<T>& M, int layers, const BlockNumbering& numbering, const HostedElements<T>& hosted, const std::map<Index, std::vector<Index>>& blocks)
+{
+  Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse level", "layout")};
+  DDM_CHECK(!blocks.empty(), "next_level_layout: rank {} of the next level hosts no aggregate", M.communication()->rank());
+  const auto parts = static_cast<int>(blocks.size());
+
+  // block -> its part, for our blocks: the position of its aggregate
+  std::map<Index, int> part_of_ours;
+  int p = 0;
+  for (const auto& [a, bs] : blocks) {
+    for (auto b : bs) part_of_ours[b] = p;
+    ++p;
+  }
+
+  // block -> its part, for the blocks of other hosts: the smallest part of our blocks in the keys that contain it
+  std::map<Index, int> part_of_others;
+  for (const auto& key : hosted.keys) {
+    int smallest = parts;
+    for (auto b : key)
+      if (const auto it = part_of_ours.find(b); it != part_of_ours.end()) smallest = std::min(smallest, it->second);
+    DDM_ASSERT(smallest < parts, "next_level_layout: a coarse element of ours has no block of our aggregates");
+    for (auto b : key)
+      if (!part_of_ours.contains(b)) {
+        const auto [it, inserted] = part_of_others.emplace(b, smallest);
+        it->second = std::min(it->second, smallest);
+      }
+  }
+
+  const auto& roots = M.communication()->roots();
+  std::vector<int> part(M.rows());
+  for (Index i = 0; i < M.rows(); ++i) {
+    const auto b = numbering.block_of_vector(roots[i].gid);
+    if (const auto it = part_of_ours.find(b); it != part_of_ours.end()) part[i] = it->second;
+    else {
+      const auto other = part_of_others.find(b);
+      DDM_ASSERT(other != part_of_others.end(), "next_level_layout: block {} is neither ours nor in a key of our coarse elements", b);
+      part[i] = other->second;
+    }
+  }
+
+  // Only the pattern of the matrix on the overlapping index set is needed. SchwarzPrec builds the matrix again
+  auto ovlp = std::make_shared<const Overlap>(extend_overlap(*M.communication(), M.local().pattern(), layers));
+  const auto M_ovlp = overlapping_matrix(Dune::ParameterTree{}, M, *ovlp);
+  return {.overlap = ovlp, .subdomains = local_subdomains_from_partition(*M_ovlp, *ovlp, part, parts)};
 }
 
 /** Moves coarse vectors between a level and the next one (see next_level_matrix()). On the level, a coarse vector is

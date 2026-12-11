@@ -171,7 +171,9 @@ private:
     if (!layout) return config.get("overlap", 1);
     DDM_CHECK(layout->overlap != nullptr, "schwarz: the subdomain layout has no overlapping index set");
     const int layers = layout->overlap->layers;
-    DDM_CHECK(!config.hasKey("overlap") || config.get<int>("overlap") == layers, "schwarz: the config asks for overlap {}, but the subdomain layout has {} layers", config["overlap"], layers);
+    // The arguments of DDM_CHECK are evaluated also if the check passes: config["overlap"] would throw without the key
+    DDM_CHECK(!config.hasKey("overlap") || config.get<int>("overlap") == layers, "schwarz: the config asks for overlap {}, but the subdomain layout has {} layers",
+              config.get("overlap", std::string{}), layers);
     return layers;
   }
 
