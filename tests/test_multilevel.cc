@@ -143,6 +143,7 @@ TestSuite test_level_config()
   Dune::ParameterTree config;
   config["type"] = "multilevel";
   config["levels"] = "4";
+  config["max_coarse_size"] = "100";
   config["coarse_space_type"] = "geneo";
   config["coarse_space.eigensolver.nev"] = "5";
   config["level1.coarse_space.eigensolver.nev"] = "7";
@@ -150,7 +151,8 @@ TestSuite test_level_config()
   config["level2.coarse_mode"] = "additive";
 
   const auto level0 = Multilevel::level_config(config, 0);
-  t.check(!level0.hasKey("type") && !level0.hasKey("levels") && !level0.hasSub("level1") && !level0.hasSub("level2"), "level 0: type, levels or the subtrees of the levels were copied");
+  t.check(!level0.hasKey("type") && !level0.hasKey("levels") && !level0.hasKey("max_coarse_size") && !level0.hasSub("level1") && !level0.hasSub("level2"),
+          "level 0: type, levels, max_coarse_size or the subtrees of the levels were copied");
   t.check(level0.get("coarse_mode", "") == "deflated" && level0.get("fine.variant", "") == "restricted", "level 0: the defaults of all levels are missing");
   t.check(!level0.hasKey("overlap") && !level0.hasKey("pou.type") && !level0.hasKey("aggregate_size"), "level 0 has the defaults of the coarse levels");
   t.check(level0.get("coarse_space_type", "") == "geneo" && level0.get("coarse_space.eigensolver.nev", "") == "5", "level 0: the config of all levels is missing");
@@ -262,6 +264,8 @@ int main(int argc, char** argv)
   config["fine.local_subdomains"] = "4";
   config["coarse_space_type"] = "geneo";
   config["coarse_space.eigensolver.nev"] = "4";
+  // Without levels, level 1 with at most 16 x 4 unknowns is smaller than the default max_coarse_size
+  t.subTest(test_equals_two_level(L, config, "levels not set, level 1 below the default max_coarse_size"));
   config["levels"] = "2";
   t.subTest(test_equals_two_level(L, config, "levels 2"));
   config["levels"] = "3";
@@ -274,18 +278,34 @@ int main(int argc, char** argv)
   const auto L2 = laplacian(128);
   for (const std::string name : {"geneo", "msgfem two_sided"}) {
     const auto& c = case_named(name);
-    Dune::ParameterTree ml;
-    ml["fine.local_subdomains"] = std::to_string(64 / mpi_size());
-    ml["coarse_space_type"] = c.type;
-    ml["coarse_space.eigensolver.nev"] = "4";
-    for (const auto& [key, value] : c.config) ml["coarse_space." + key] = value;
-    ml["aggregate_size"] = "4";
+    Dune::ParameterTree base;
+    base["fine.local_subdomains"] = std::to_string(64 / mpi_size());
+    base["coarse_space_type"] = c.type;
+    base["coarse_space.eigensolver.nev"] = "4";
+    for (const auto& [key, value] : c.config) base["coarse_space." + key] = value;
+    base["aggregate_size"] = "4";
     for (int levels : {2, 3, 4}) {
+      auto ml = base;
       ml["levels"] = std::to_string(levels);
       t.subTest(test_converges(L2, ml, std::min(levels, 3), 20, std::format("{}, levels {}", c.name, levels)));
     }
-    ml["level2.overlap"] = "1";
+    base["level2.overlap"] = "1";
+    auto ml = base;
+    ml["levels"] = "4";
     t.subTest(test_converges(L2, ml, 4, 20, std::format("{}, levels 4, overlap 1 on level 2", c.name)));
+
+    // Without levels, the first level with at most max_coarse_size unknowns is solved directly: level 1 has 64 x 4 = 256
+    // unknowns, level 2 16 x 4 = 64, level 3 4 x 4 = 16. With overlap 1 on level 2, there are 4 levels without it
+    for (const auto& [max_coarse_size, levels] : {std::pair{256, 2}, {255, 3}, {64, 3}, {63, 4}}) {
+      ml = base;
+      ml["max_coarse_size"] = std::to_string(max_coarse_size);
+      t.subTest(test_converges(L2, ml, levels, 20, std::format("{}, levels not set, max_coarse_size {}, overlap 1 on level 2", c.name, max_coarse_size)));
+    }
+    // levels still limits the number of levels
+    ml = base;
+    ml["levels"] = "3";
+    ml["max_coarse_size"] = "63";
+    t.subTest(test_converges(L2, ml, 3, 20, std::format("{}, levels 3, max_coarse_size 63, overlap 1 on level 2", c.name)));
   }
   return t.exit();
 }

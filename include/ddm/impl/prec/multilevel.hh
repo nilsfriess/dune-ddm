@@ -20,6 +20,7 @@
 #include <dune/common/parametertree.hh>
 #include <dune/istl/solvercategory.hh>
 #include <format>
+#include <limits>
 #include <memory>
 #include <mpi.h>
 #include <optional>
@@ -54,13 +55,18 @@ inline bool is_level_key(const std::string& key)
  *  blocks (see next_level_layout()).
  *
  *  `levels` counts all levels, also the coarsest one, whose matrix is only built on rank 0 of the level before: with
- *  two levels, this is the two-level method. A level is not built if one of its subdomains would cover the whole level
- *  (see some_subdomain_covers_all()), e.g. if it would have a single subdomain: then the coarse problem of the level
- *  before is solved directly, so there are fewer levels (see levels()).
+ *  two levels, this is the two-level method. Without `levels`, the number of levels is not limited, and the first level
+ *  N >= 1 with at most `max_coarse_size` unknowns is the coarsest one: it is not built as a Schwarz level, the coarse
+ *  problem of level N - 1 is solved directly. A level is also not built if one of its subdomains would cover the whole
+ *  level (see some_subdomain_covers_all()), e.g. if it would have a single subdomain; then the coarse problem of the
+ *  level before is solved directly, too. So there can be fewer levels than `levels` (see levels()).
  *
- *  Config: everything except `type`, `levels` and the subtrees `levelN` is the config of the two-level method of every
- *  level (see TwoLevelSchwarzPrec), the subtree `levelN` overrides it for level N (see level_config()). In addition:
- *  - levels:          the number of levels, at least 2 (default 3)
+ *  Config: everything except `type`, `levels`, `max_coarse_size` and the subtrees `levelN` is the config of the
+ *  two-level method of every level (see TwoLevelSchwarzPrec), the subtree `levelN` overrides it for level N (see
+ *  level_config()). In addition:
+ *  - levels:          the maximum number of levels, at least 2 (default: no maximum)
+ *  - max_coarse_size: a level with at most this many unknowns is solved directly (default 2000 if `levels` is not set,
+ *                     otherwise 0, i.e. only `levels` and the rules above decide)
  *  - aggregate_size:  the number of subdomains of level N - 1 in a subdomain of level N, about (default 16, see
  *                     aggregate_blocks())
  *  - mat:             the type of the matrix of level N (see create_mat())
@@ -81,16 +87,19 @@ public:
   MultilevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
       : Prec<T>(std::move(A))
       , config_(config)
-      , max_levels_(config.get("levels", 3))
+      , max_levels_(config.get("levels", std::numeric_limits<int>::max()))
+      , max_coarse_size_(config.get<Index>("max_coarse_size", config.hasKey("levels") ? 0 : default_max_coarse_size))
   {
     DDM_CHECK(max_levels_ >= 2, "multilevel schwarz: levels must be at least 2, got {}", max_levels_);
-    DDM_CHECK(max_levels_ == 2 || this->mat()->element_blocks() != nullptr,
+    DDM_CHECK(max_coarse_size_ >= 0, "multilevel schwarz: max_coarse_size must not be negative, got {}", max_coarse_size_);
+    // Without `levels`, build_level() checks it once level 1 is too large to be solved directly
+    DDM_CHECK(!config.hasKey("levels") || max_levels_ == 2 || this->mat()->element_blocks() != nullptr,
               "multilevel schwarz: more than two levels need the element blocks of the matrix, assemble it with -record_values enabled");
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Multilevel Schwarz", "setup")};
     top_ = std::make_unique<TwoLevelSchwarzPrec<T>>(level_config(config_, 0), this->mat(), std::nullopt, next_level_builder(0));
     // A rank only counts the levels it took part in building
     MPI_Allreduce(MPI_IN_PLACE, &levels_, 1, MPI_INT, MPI_MAX, this->mat()->communication()->communication_pattern().communicator());
-    logger::info("Multilevel Schwarz: {} levels (at most {})", levels_, max_levels_);
+    logger::info("Multilevel Schwarz: {} levels (levels {}, max_coarse_size {})", levels_, config.get<std::string>("levels", "not set"), max_coarse_size_);
     Logger::get().set_stat("Multilevel Schwarz/levels", static_cast<double>(levels_));
   }
 
@@ -107,13 +116,13 @@ public:
   }
 
   /** The config of the two-level method of a level: the defaults (see above), overridden by `config` without `type`,
-   *  `levels` and the subtrees `levelN`, overridden by the subtree `levelN` of the level.
+   *  `levels`, `max_coarse_size` and the subtrees `levelN`, overridden by the subtree `levelN` of the level.
    */
   static Dune::ParameterTree level_config(const Dune::ParameterTree& config, int level)
   {
     Dune::ParameterTree result;
     for (const auto& key : config.getValueKeys())
-      if (key != "type" && key != "levels") result[key] = config[key];
+      if (key != "type" && key != "levels" && key != "max_coarse_size") result[key] = config[key];
     for (const auto& sub : config.getSubKeys())
       if (!detail::is_level_key(sub)) detail::copy_values(config.sub(sub), result, sub + ".");
     if (const auto name = std::format("level{}", level); config.hasSub(name)) detail::copy_values(config.sub(name), result);
@@ -131,6 +140,12 @@ public:
     }
     return result;
   }
+
+  /** The default of max_coarse_size without `levels`. Even a dense LU factorization of 2000 unknowns takes only about
+   *  5 GFlop. In 2D (ex0, MS-GFEM, nev 8, 32 ranks), UMFPACK factorized coarse problems of 2048, 4096 and 8192 unknowns
+   *  in 0.08, 0.3 and 1.1 s, while building one more level instead cost less than 0.05 s.
+   */
+  static constexpr Index default_max_coarse_size = 2000;
 
 private:
   // Builds level `level` + 1 for level `level`, or nothing if level + 1 is the coarsest one, which is solved directly
@@ -155,6 +170,16 @@ private:
     const auto log = [&](const std::string& message) {
       if (comm.rank() == 0) logger::info_all("{}", message);
     };
+
+    const Index size = numbering.vector_offsets.back();
+    if (size <= max_coarse_size_) {
+      log(std::format("Level {} has {} unknowns, at most max_coarse_size = {}: the coarse problem of level {} is solved directly", level, size, max_coarse_size_, level - 1));
+      return nullptr;
+    }
+    DDM_CHECK(A.element_blocks() != nullptr,
+              "multilevel schwarz: level {} has {} unknowns, more than max_coarse_size = {}, and building it needs the element blocks of the matrix of level {}: assemble the "
+              "matrix with -record_values enabled, raise max_coarse_size or set levels 2",
+              level, size, max_coarse_size_, level - 1);
 
     const auto rows = detail::nonzero_rows(cs, detail::neighbour_basis(cs));
     const auto keys = element_keys(A, rows);
@@ -213,6 +238,7 @@ private:
 
   Dune::ParameterTree config_;
   int max_levels_;
+  Index max_coarse_size_;
   int levels_ = 2; ///< the number of levels built, see levels(); during the construction only those this rank took part in
   std::unique_ptr<TwoLevelSchwarzPrec<T>> top_;
 };
