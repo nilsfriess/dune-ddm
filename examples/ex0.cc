@@ -26,6 +26,7 @@
 #include "examples/run.hh"
 
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <ddm/debug/vec_sink.hh>
 #include <ddm/logger.hh>
@@ -37,9 +38,7 @@
 #include <dune/common/parametertree.hh>
 #include <dune/common/parametertreeparser.hh>
 #include <dune/grid/io/file/vtk/vtkwriter.hh>
-#include <dune/grid/uggrid.hh>
-#include <dune/grid/utility/parmetisgridpartitioner.hh>
-#include <dune/grid/utility/structuredgridfactory.hh>
+#include <dune/grid/yaspgrid.hh>
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <dune/pdelab.hh>
@@ -104,17 +103,16 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   using RF = double;
 
   // Step 1: Make a grid of 64 x 64 squares on the unit square. The option -grid.cells changes the number of squares.
-  // ParMETIS divides the grid between the MPI ranks. The elements of a rank are the subdomain of that rank. The
-  // preconditioner adds the overlap to the subdomains.
-  const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{64, 64});
-  auto grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createCubeGrid({0., 0.}, {1., 1.}, cells);
-  const auto gv = grid->leafGridView();
+  // YaspGrid divides the grid into boxes, one per MPI rank, and every rank only creates its own box. The elements of a
+  // rank are the subdomain of that rank. The grid has no overlap (0 in the constructor): the preconditioner adds the
+  // overlap to the subdomains.
+  const auto cells = config.get("grid.cells", std::array<int, dim>{64, 64});
+  Dune::YaspGrid<dim> grid({1., 1.}, cells, std::bitset<dim>(0ULL), 0, helper.getCommunication());
+  const auto gv = grid.leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
-  auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
-  grid->loadBalance(part, 0);
 
   // Step 2: Assemble A and r. PDELab gives the function space of the Q1 elements. The entity set contains only the
-  // elements of this rank. It does not contain the ghost elements of UGGrid.
+  // elements of this rank: the grid has no overlap, so there are no ghost elements.
   using ES = Dune::PDELab::OverlappingEntitySet<GV>;
   using FEM = Dune::PDELab::QkLocalFiniteElementMap<ES, double, RF, 1>;
   using GFS = Dune::PDELab::GridFunctionSpace<ES, FEM, Dune::PDELab::ConformingDirichletConstraints, Dune::PDELab::ISTL::VectorBackend<>>;
@@ -178,7 +176,9 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
   solver->solve(r, d);
 
   // Step 4: Copy d into a PDELab vector. Then calculate the solution x = x0 - d. Write the solution, kappa and the rank
-  // of each element to a VTK file. With one rank, the file is ex0.vtu. With 4 ranks, the file is s0004-ex0.pvtu.
+  // of each element to a VTK file. With one rank, the file is ex0.vtu. With 4 ranks, the file is s0004-ex0.pvtu. The
+  // option "-output.vtk false" skips this, e.g. for large grids.
+  if (!config.get("output.vtk", true)) return;
   X d_pdelab(gfs, 0.0);
   ddm::examples::copy(d, d_pdelab);
   X x = x0;
