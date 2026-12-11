@@ -3,8 +3,6 @@
 // and a two-level Schwarz preconditioner for its matrix. With one local subdomain per rank on the fine level, every
 // host hosts one aggregate, with several, a host can host several. Run on 1, 2 and 4 ranks.
 
-#include "ddm/aggregation.hh"
-#include "ddm/coarse_elements.hh"
 #include "ddm/coarse_level.hh"
 #include "ddm/coarse_space.hh"
 #include "ddm/impl/prec/schwarz.hh"
@@ -16,7 +14,6 @@
 #include "ddm/prec/prec.hh"
 #include "ddm/region.hh"
 #include "ddm/solver/solver.hh"
-#include "ddm/unique_comm.hh"
 #include "laplacian.hh"
 
 #include <algorithm>
@@ -46,30 +43,6 @@ const std::vector<std::string> next_level_cases{"geneo", "msgfem two_sided"};
 const CoarseSpaceCase& case_named(const std::string& name)
 {
   return *std::ranges::find(coarse_space_cases, name, &CoarseSpaceCase::name);
-}
-
-/* The next level of the coarse space cs of A, with aggregates of aggregate_size blocks: its matrix (see
- * next_level_matrix(), nullptr on the ranks that host no aggregate), and the coarse elements and the blocks of the
- * aggregates this rank hosts.
- */
-struct NextLevel {
-  std::shared_ptr<const Mat<double>> M;
-  HostedElements<double> hosted;
-  std::map<Index, std::vector<Index>> blocks;
-};
-
-// Collective on the communicator of cs
-NextLevel next_level(const Mat<double>& A, const CoarseSpace<double>& cs, Index aggregate_size)
-{
-  const auto rows = detail::nonzero_rows(cs, detail::neighbour_basis(cs));
-  const auto keys = element_keys(A, rows);
-  const auto parts = coarse_elements(A, cs, rows, keys);
-  const auto aggregates = aggregate_blocks(cs, block_graph(cs, keys), aggregate_size);
-  const auto hosts = aggregate_hosts(cs, aggregates);
-  NextLevel next{.M = nullptr, .hosted = coarse_elements_on_hosts(cs, keys, parts, aggregates, hosts), .blocks = hosted_blocks(cs, aggregates, hosts)};
-  const auto comm = split_hosts(cs.overlap()->comm->communication_pattern().communicator(), hosts);
-  next.M = next_level_matrix(Dune::ParameterTree{}, cs.numbering(), next.hosted, next.blocks, hosts, comm.get());
-  return next;
 }
 
 /* True if one of the local subdomains of the ranks covers all indices of the matrix M of the next level. It then has

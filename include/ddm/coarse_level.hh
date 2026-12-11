@@ -16,12 +16,14 @@
 #include "ddm/coarse_space.hh"
 #include "ddm/communication.hh"
 #include "ddm/communication_nodes.hh"
+#include "ddm/impl/prec/galerkin.hh"
 #include "ddm/index.hh"
 #include "ddm/logger.hh"
 #include "ddm/mat/assembly.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
 #include "ddm/overlap.hh"
+#include "ddm/prec/prec.hh"
 #include "ddm/region.hh"
 #include "ddm/sparse_exchange.hh"
 #include "ddm/vec/host_view.hh"
@@ -437,5 +439,52 @@ private:
   std::optional<Vec<T>> work_;          ///< a vector of comm_
   std::vector<Index> ours_;             ///< the position in work_ of every vector of our blocks
   std::vector<Index> next_;             ///< the position in work_ of every local index of the next level
+};
+
+/** The coarse problem of a level, solved approximately on the next level (see CoarseCorrection and CoarseSolve): the
+ *  coarse defect goes to the next level (see LevelTransfer), the preconditioner of the next level is applied once to
+ *  it, and the result comes back as the solution.
+ */
+template <class T>
+class NextLevelSolve final : public CoarseSolve<T> {
+public:
+  /** Collective on the level's communicator.
+   *
+   *  @param cs the coarse space of the level
+   *  @param next the matrix of the next level (see next_level_matrix()), nullptr on the ranks that host no aggregate
+   *  @param prec the preconditioner for `next`, nullptr where `next` is
+   */
+  NextLevelSolve(const CoarseSpace<T>& cs, std::shared_ptr<const Mat<T>> next, std::shared_ptr<Prec<T>> prec)
+      : transfer_(cs, next.get())
+      , next_(std::move(next))
+      , prec_(std::move(prec))
+  {
+    DDM_CHECK((next_ == nullptr) == (prec_ == nullptr), "NextLevelSolve: a matrix of the next level without a preconditioner, or the other way round");
+    DDM_CHECK(!prec_ || prec_->mat() == next_, "NextLevelSolve: the preconditioner is not one for the matrix of the next level");
+    if (next_) {
+      d_.emplace(next_->create_range_vector());
+      x_.emplace(next_->create_domain_vector());
+    }
+  }
+
+  void solve(Vec<T>& c) override
+  {
+    transfer_.to_next(c, d_ ? &*d_ : nullptr);
+    if (prec_) prec_->apply(*x_, *d_);
+    transfer_.from_next(x_ ? &*x_ : nullptr, c);
+  }
+
+  // Only on the hosts, so the info of the next level is not printed if rank 0 hosts no aggregate
+  void info() const override
+  {
+    if (prec_) prec_->info();
+  }
+
+private:
+  LevelTransfer<T> transfer_;
+  std::shared_ptr<const Mat<T>> next_;
+  std::shared_ptr<Prec<T>> prec_;
+  std::optional<Vec<T>> d_; ///< the defect on the next level (on the hosts)
+  std::optional<Vec<T>> x_; ///< the correction on the next level (on the hosts)
 };
 } // namespace ddm

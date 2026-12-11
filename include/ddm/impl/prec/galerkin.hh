@@ -266,33 +266,83 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
 }
 } // namespace detail
 
+/** Solves the coarse problem of a CoarseCorrection instead of the direct solve on rank 0, e.g. approximately on the next
+ *  level of a multilevel method (see NextLevelSolve).
+ */
+template <class T>
+class CoarseSolve {
+public:
+  virtual ~CoarseSolve() = default;
+
+  /** Collective on the communicator of the coarse space.
+   *
+   *  @param c our part of the coarse vectors, the coefficients of the vectors of our blocks in their order (see
+   *         BlockNumbering): the coarse defect R_0 r on input, the solution of A_0 x_0 = R_0 r on output
+   */
+  virtual void solve(Vec<T>& c) = 0;
+
+  virtual void info() const = 0;
+};
+
 /** Coarse correction z = R_0^T A_0^{-1} R_0 r, where R_0^T contains the coarse basis vectors of all subdomains,
  *  extended by zero, and A_0 = R_0 A R_0^T is the coarse matrix (see detail::coarse_matrix_rows()).
  *
- *  The coarse matrix is gathered on rank 0 and the coarse problem is solved there with a sequential solver. Not
- *  registered: the coarse space has to be built by someone else (e.g. a two-level preconditioner).
+ *  The coarse matrix is gathered on rank 0 and the coarse problem is solved there with a sequential solver, or the
+ *  coarse problem is solved by a given CoarseSolve, e.g. on the next level of a multilevel method. Not registered: the
+ *  coarse space has to be built by someone else (e.g. a two-level preconditioner).
  *
  *  Config:
  *  - mat:    config of the coarse matrix (see create_local_mat_like(), default: the type of A's local matrix)
  *  - solver: config of the solver for the coarse problem (see create_subproblem_solver(), default: exact solve)
  *  - prec:   config of the preconditioner of that solver (see create_subproblem_solver())
+ *  The three are only used for the direct solve on rank 0.
  */
 template <class T>
 class CoarseCorrection final : public Prec<T> {
 public:
-  // A_blocks[b] is the restriction of A to the indices of block b of the coarse space (with a single block, to the
-  // whole overlapping index set). They are only used in the constructor. Collective
+  // The coarse problem is solved on rank 0. A_blocks[b] is the restriction of A to the indices of block b of the coarse
+  // space (with a single block, to the whole overlapping index set). They are only used in the constructor. Collective
   CoarseCorrection(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::span<const LocalMat<T>* const> A_blocks, std::shared_ptr<const CoarseSpace<T>> cs)
+      : CoarseCorrection(std::move(A), std::move(cs))
+  {
+    Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse correction", "setup")};
+    setup_buffers();
+    setup_coarse_problem(config, detail::coarse_matrix_rows(A_blocks, *cs_));
+    save_vectors(config);
+  }
+
+  // The coarse problem is solved by coarse_solve, the coarse matrix is not built. Collective
+  CoarseCorrection(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<const CoarseSpace<T>> cs, std::unique_ptr<CoarseSolve<T>> coarse_solve)
+      : CoarseCorrection(std::move(A), std::move(cs))
+  {
+    DDM_CHECK(coarse_solve != nullptr, "coarse correction: the coarse solve is nullptr");
+    Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse correction", "setup")};
+    coarse_solve_ = std::move(coarse_solve);
+    setup_buffers();
+    save_vectors(config);
+  }
+
+  Dune::SolverCategory::Category category() const override
+  {
+    return this->mat()->category();
+  }
+
+private:
+  // The members both constructors need, the events are looked up here
+  CoarseCorrection(std::shared_ptr<const Mat<T>> A, std::shared_ptr<const CoarseSpace<T>> cs)
       : Prec<T>(std::move(A))
       , cs_(std::move(cs))
       , apply_event_(Logger::get().registerOrGetEvent("Coarse correction", "apply"))
       , coarse_solve_event_(Logger::get().registerOrGetEvent("Coarse correction", "coarse solve"))
       , factorize_event_(Logger::get().registerOrGetEvent("Coarse correction", "factorize"))
   {
-    Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse correction", "setup")};
     DDM_CHECK(cs_->overlap()->n_original == this->mat()->rows(), "coarse correction: the coarse space was built for {} indices, but the matrix has {} rows", cs_->overlap()->n_original,
               this->mat()->rows());
+  }
 
+  // The vectors of apply(). Not collective
+  void setup_buffers()
+  {
     const auto& V0 = *cs_->blocks()[0].vectors;
     const auto n_ovlp = static_cast<Index>(cs_->overlap()->layer.size());
     d_.emplace(create_vector(V0, n_ovlp));
@@ -313,10 +363,13 @@ public:
         buffer.y.emplace(create_vector(*block.vectors, block.vectors->rows()));
       }
     }
+  }
 
-    setup_coarse_problem(config, detail::coarse_matrix_rows(A_blocks, *cs_));
-
-    // Visualise the basis vectors if the user has installed a vector sink
+  // Visualises the basis vectors if the user has installed a vector sink. Collective
+  void save_vectors(const Dune::ParameterTree& config)
+  {
+    const auto& V0 = *cs_->blocks()[0].vectors;
+    const auto n_ovlp = static_cast<Index>(cs_->overlap()->layer.size());
     auto save_vectors = config.get("save_vectors", -1);
     if (save_vectors > 0 and debug::has_vec_sink<T>()) {
       auto v = create_vector(V0, n_ovlp);
@@ -339,26 +392,26 @@ public:
     }
   }
 
-  Dune::SolverCategory::Category category() const override
-  {
-    return this->mat()->category();
-  }
-
-private:
   // Collective
   void do_apply(Vec<T>& z, const Vec<T>& r) override
   {
     Logger::ScopedLog sl{apply_event_};
     restrict_to_coarse(r);
 
-    // Solve the coarse problem on rank 0 and hand everyone its part of the solution
-    gather_coarse_defect();
-    if (rank_ == 0) {
+    if (coarse_solve_) {
       Logger::ScopedLog sl_solve{coarse_solve_event_};
-      *x0_ = T{0};
-      solver_->solve(*d0_, *x0_);
+      coarse_solve_->solve(*c_);
     }
-    scatter_coarse_solution();
+    else {
+      // Solve the coarse problem on rank 0 and hand everyone its part of the solution
+      gather_coarse_defect();
+      if (rank_ == 0) {
+        Logger::ScopedLog sl_solve{coarse_solve_event_};
+        *x0_ = T{0};
+        solver_->solve(*d0_, *x0_);
+      }
+      scatter_coarse_solution();
+    }
 
     prolongate(z);
   }
@@ -412,6 +465,13 @@ private:
 
   void do_info() const override
   {
+    if (coarse_solve_) {
+      logger::info("Coarse correction, solved by a coarse solve");
+      logger::increase_indent();
+      coarse_solve_->info();
+      logger::decrease_indent();
+      return;
+    }
     logger::info("Coarse correction, solved on rank 0");
     if (!solver_) return; // the coarse problem only exists on rank 0
 
@@ -581,7 +641,9 @@ private:
   };
   std::vector<BlockBuffers> buffers_;
 
-  // Only on rank 0
+  std::unique_ptr<CoarseSolve<T>> coarse_solve_; ///< solves the coarse problem instead of rank 0 if it is not nullptr
+
+  // Only on rank 0, and only without a coarse solve
   std::vector<int> row_counts_;       ///< number of coarse rows (= basis vectors) of every rank
   std::vector<int> row_displs_;       ///< global number of the first coarse row of every rank
   std::shared_ptr<Solver<T>> solver_; ///< solver for the coarse problem
@@ -589,7 +651,7 @@ private:
   std::optional<Vec<T>> x0_;          ///< coarse solution
 
   Logger::Event* apply_event_;
-  Logger::Event* coarse_solve_event_; ///< only used on rank 0
+  Logger::Event* coarse_solve_event_; ///< only used on rank 0, or on all ranks with a coarse solve
   Logger::Event* factorize_event_;    ///< only used on rank 0
 };
 } // namespace ddm

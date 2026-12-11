@@ -1,11 +1,14 @@
 #pragma once
 
 // A small distributed Q1 Laplacian with recorded element matrices, the one-level Schwarz preconditioners and coarse
-// spaces on it, and dense reference matrices of the coarse level, for the tests (see test_local_subdomains.cc,
-// test_coarse_elements.cc, test_aggregation.cc and test_coarse_level.cc). Run on 1, 2 and 4 ranks; with 1 rank there is
-// no communication.
+// spaces on it, dense reference matrices of the coarse level and the next level of a multilevel method, for the tests
+// (see test_local_subdomains.cc, test_coarse_elements.cc, test_aggregation.cc, test_coarse_level.cc, test_next_level.cc
+// and test_multilevel.cc). Run on 1, 2 and 4 ranks; with 1 rank there is no communication.
 
+#include "ddm/aggregation.hh"
 #include "ddm/check.hh"
+#include "ddm/coarse_elements.hh"
+#include "ddm/coarse_level.hh"
 #include "ddm/coarse_space.hh"
 #include "ddm/communication.hh"
 #include "ddm/communication_nodes.hh"
@@ -20,6 +23,7 @@
 #include "ddm/mat/assembly.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
+#include "ddm/unique_comm.hh"
 
 #include <algorithm>
 #include <array>
@@ -28,6 +32,7 @@
 #include <cstdint>
 #include <dune/common/parallel/mpitraits.hh>
 #include <dune/common/parametertree.hh>
+#include <map>
 #include <memory>
 #include <mpi.h>
 #include <numeric>
@@ -220,6 +225,17 @@ inline std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpace
   return ring_coarse_space<double>(config, fine, A, c.type == "msgfem_ring");
 }
 
+// The matrix of every block of the coarse space cs on the fine level fine, as TwoLevelSchwarzPrec passes them to
+// CoarseCorrection. Not collective
+inline std::vector<const LocalMat<double>*> block_matrices(const FineLevel<double>& fine, const CoarseSpace<double>& cs)
+{
+  std::vector<const LocalMat<double>*> A_blocks;
+  if (cs.blocks().size() == 1 && cs.blocks()[0].covers_all()) A_blocks.push_back(fine.A_full.get());
+  else
+    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
+  return A_blocks;
+}
+
 // The coarse matrix P^T A P of the coarse space cs on the fine level fine, from coarse_matrix_rows() as in
 // TwoLevelSchwarzPrec: dense, n x n for the n coarse vectors of all ranks, row-major, on all ranks. Collective on the
 // communicator of cs
@@ -227,13 +243,7 @@ inline std::vector<double> dense_coarse_matrix(const FineLevel<double>& fine, co
 {
   const auto n = cs.numbering().vector_offsets.back();
   std::vector<double> dense(n * n, 0);
-
-  // The matrix of every block, as in TwoLevelSchwarzPrec
-  std::vector<const LocalMat<double>*> A_blocks;
-  if (cs.blocks().size() == 1 && cs.blocks()[0].covers_all()) A_blocks.push_back(fine.A_full.get());
-  else
-    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
-  const auto coarse_rows = detail::coarse_matrix_rows<double>(A_blocks, cs);
+  const auto coarse_rows = detail::coarse_matrix_rows<double>(block_matrices(fine, cs), cs);
   auto row = coarse_rows.first_row;
   for (const auto& row_block : coarse_rows.blocks) {
     const auto& V = *row_block.values;
@@ -291,5 +301,29 @@ inline std::vector<double> dense_sum(const ElementBlocks<double>& elements, Inde
   }
   MPI_Allreduce(MPI_IN_PLACE, dense.data(), n * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   return dense;
+}
+
+/* The next level of the coarse space cs of A, with aggregates of aggregate_size blocks: its matrix (see
+ * next_level_matrix(), nullptr on the ranks that host no aggregate), and the coarse elements and the blocks of the
+ * aggregates this rank hosts.
+ */
+struct NextLevel {
+  std::shared_ptr<const Mat<double>> M;
+  HostedElements<double> hosted;
+  std::map<Index, std::vector<Index>> blocks;
+};
+
+// Collective on the communicator of cs
+inline NextLevel next_level(const Mat<double>& A, const CoarseSpace<double>& cs, Index aggregate_size)
+{
+  const auto rows = detail::nonzero_rows(cs, detail::neighbour_basis(cs));
+  const auto keys = element_keys(A, rows);
+  const auto parts = coarse_elements(A, cs, rows, keys);
+  const auto aggregates = aggregate_blocks(cs, block_graph(cs, keys), aggregate_size);
+  const auto hosts = aggregate_hosts(cs, aggregates);
+  NextLevel next{.M = nullptr, .hosted = coarse_elements_on_hosts(cs, keys, parts, aggregates, hosts), .blocks = hosted_blocks(cs, aggregates, hosts)};
+  const auto comm = split_hosts(cs.overlap()->comm->communication_pattern().communicator(), hosts);
+  next.M = next_level_matrix(Dune::ParameterTree{}, cs.numbering(), next.hosted, next.blocks, hosts, comm.get());
+  return next;
 }
 } // namespace ddm::testing
