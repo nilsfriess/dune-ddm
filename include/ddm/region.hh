@@ -145,12 +145,11 @@ struct SubdomainLayout {
   std::vector<LocalSubdomain> subdomains;
 };
 
-/** Splits the overlapping subdomain of ovlp into `parts` local subdomains. A is the matrix on the overlapping index set
- *  (e.g. from overlapping_matrix()), only its pattern is used. This doesn't return the matrices, it only returns the
- *  regions. Use `submatrix` to extract the submatrix of a region.
+/** Local subdomains of the overlapping subdomain of ovlp from a partition of its original indices (the first
+ *  ovlp.n_original): `part[i]` in [0, `parts`) is the part of index i. A is the matrix on the overlapping index set
+ *  (e.g. from overlapping_matrix()), only its pattern is used.
  *
- *  1. METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets. The indices
- *     of a set that the rank owns are the own indices of its local subdomain (see LocalSubdomain::own).
+ *  1. The indices of part p that the rank owns are the own indices of local subdomain p (see LocalSubdomain::own).
  *  2. Minimal overlap: neighbouring parts share the indices on their interface. For every edge (i, j) of the graph with
  *     part(i) < part(j), i is also added to part j. These are the cores of the local subdomains. They overlap like the
  *     original index sets of the ranks from a partition of the elements, which share the dofs on their interface.
@@ -158,20 +157,23 @@ struct SubdomainLayout {
  *     original indices, so the extension does not leave the overlapping index set.
  *
  *  With parts == 1, the result is the whole overlapping subdomain with the layers of ovlp, and its own indices are the
- *  ones the rank owns.
+ *  ones the rank owns. Every part must contain an index.
  */
 template <class T>
-std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, const Overlap& ovlp, int parts)
+std::vector<LocalSubdomain> local_subdomains_from_partition(const LocalMat<T>& A, const Overlap& ovlp, std::span<const int> part, int parts)
 {
   const auto n_ext = static_cast<Index>(ovlp.layer.size());
-  DDM_CHECK(parts >= 1, "partition_matrix_with_overlap: need at least one part, got {}", parts);
-  DDM_CHECK(A.rows() == n_ext && A.cols() == n_ext, "partition_matrix_with_overlap: matrix is {}x{}, but the overlapping index set has {} indices", A.rows(), A.cols(), n_ext);
+  const Index n = ovlp.n_original;
+  DDM_CHECK(parts >= 1, "local_subdomains_from_partition: need at least one part, got {}", parts);
+  DDM_CHECK(A.rows() == n_ext && A.cols() == n_ext, "local_subdomains_from_partition: matrix is {}x{}, but the overlapping index set has {} indices", A.rows(), A.cols(), n_ext);
+  DDM_CHECK(std::ssize(part) == n, "local_subdomains_from_partition: {} parts for {} original indices", part.size(), n);
+  DDM_CHECK(std::ranges::all_of(part, [&](int p) { return p >= 0 && p < parts; }), "local_subdomains_from_partition: a part is not in [0, {})", parts);
 
   // The indices this rank owns among the original ones
   const auto& roots = ovlp.comm->roots();
   const int rank = ovlp.comm->rank();
   const auto owned = [&](Index i) {
-    return i < ovlp.n_original && roots[i].rank == rank;
+    return i < n && roots[i].rank == rank;
   };
 
   if (parts == 1) {
@@ -180,36 +182,9 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
     return {LocalSubdomain{.region = Region::whole_subdomain(ovlp), .layer = ovlp.layer, .own = std::move(own)}};
   }
 
-  const auto& pattern = A.pattern();
-  const Index n = ovlp.n_original;
-
-  // Extract the graph of the original indices in a format METIS understands
-  // TODO(20261127-155359): For DG, METIS can cut through elements, partition the elements instead
-  // TODO(20261127-123537): This assumes that the graph of A is symmetric
-  std::vector<idx_t> xadj(n + 1);
-  std::vector<idx_t> adjncy;
-  xadj[0] = 0;
-  for (Index i = 0; i < n; ++i) {
-    for (auto j : pattern.row(i))
-      if (static_cast<Index>(j) != i && static_cast<Index>(j) < n) adjncy.push_back(static_cast<idx_t>(j));
-    xadj[i + 1] = static_cast<idx_t>(adjncy.size());
-  }
-
-  idx_t nvtxs = n;
-  idx_t ncon = 1;
-  idx_t nparts = parts;
-  idx_t edgecut;
-  std::vector<idx_t> part(n);
-
-  idx_t options[METIS_NOPTIONS];
-  METIS_SetDefaultOptions(options);
-  options[METIS_OPTION_CONTIG] = 1;
-
-  auto ok = METIS_PartGraphKway(&nvtxs, &ncon, xadj.data(), adjncy.data(), nullptr, nullptr, nullptr, &nparts, nullptr, nullptr, options, &edgecut, part.data());
-  DDM_CHECK(ok == METIS_OK, "partition_matrix_with_overlap: METIS_PartGraphKway failed");
-
   // The cores: the parts with minimal overlap. An index can be added to a core several times, the duplicates are
   // removed below
+  const auto& pattern = A.pattern();
   std::vector<std::vector<Index>> cores(parts);
   for (Index i = 0; i < n; ++i) {
     cores[part[i]].push_back(i);
@@ -225,7 +200,7 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
     auto& core = cores[p];
     std::ranges::sort(core);
     core.erase(std::unique(core.begin(), core.end()), core.end());
-    DDM_CHECK(!core.empty(), "partition_matrix_with_overlap: METIS returned an empty part ({} parts of {} indices)", parts, n);
+    DDM_CHECK(!core.empty(), "local_subdomains_from_partition: part {} of {} is empty ({} indices)", p, parts, n);
 
     std::vector<Index> indices = core;
     for (auto i : core) dist[i] = 0;
@@ -254,6 +229,55 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
     result.push_back({.region = Region::from_indices(n_ext, std::move(indices)), .layer = std::move(layer), .own = std::move(own)});
   }
   return result;
+}
+
+/** Splits the overlapping subdomain of ovlp into `parts` local subdomains. A is the matrix on the overlapping index set
+ *  (e.g. from overlapping_matrix()), only its pattern is used. This doesn't return the matrices, it only returns the
+ *  regions. Use `submatrix` to extract the submatrix of a region.
+ *
+ *  METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets, from which
+ *  local_subdomains_from_partition() builds the local subdomains: the own indices, the cores with minimal overlap and
+ *  the layers. With parts == 1, the result is the whole overlapping subdomain with the layers of ovlp, and its own
+ *  indices are the ones the rank owns.
+ */
+template <class T>
+std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, const Overlap& ovlp, int parts)
+{
+  const auto n_ext = static_cast<Index>(ovlp.layer.size());
+  DDM_CHECK(parts >= 1, "partition_matrix_with_overlap: need at least one part, got {}", parts);
+  DDM_CHECK(A.rows() == n_ext && A.cols() == n_ext, "partition_matrix_with_overlap: matrix is {}x{}, but the overlapping index set has {} indices", A.rows(), A.cols(), n_ext);
+
+  const Index n = ovlp.n_original;
+  std::vector<int> part(n, 0);
+  if (parts == 1) return local_subdomains_from_partition(A, ovlp, part, 1);
+
+  // Extract the graph of the original indices in a format METIS understands
+  // TODO(20261127-155359): For DG, METIS can cut through elements, partition the elements instead
+  // TODO(20261127-123537): This assumes that the graph of A is symmetric
+  const auto& pattern = A.pattern();
+  std::vector<idx_t> xadj(n + 1);
+  std::vector<idx_t> adjncy;
+  xadj[0] = 0;
+  for (Index i = 0; i < n; ++i) {
+    for (auto j : pattern.row(i))
+      if (static_cast<Index>(j) != i && static_cast<Index>(j) < n) adjncy.push_back(static_cast<idx_t>(j));
+    xadj[i + 1] = static_cast<idx_t>(adjncy.size());
+  }
+
+  idx_t nvtxs = n;
+  idx_t ncon = 1;
+  idx_t nparts = parts;
+  idx_t edgecut;
+  std::vector<idx_t> metis_part(n);
+
+  idx_t options[METIS_NOPTIONS];
+  METIS_SetDefaultOptions(options);
+  options[METIS_OPTION_CONTIG] = 1;
+
+  auto ok = METIS_PartGraphKway(&nvtxs, &ncon, xadj.data(), adjncy.data(), nullptr, nullptr, nullptr, &nparts, nullptr, nullptr, options, &edgecut, metis_part.data());
+  DDM_CHECK(ok == METIS_OK, "partition_matrix_with_overlap: METIS_PartGraphKway failed");
+  for (Index i = 0; i < n; ++i) part[i] = static_cast<int>(metis_part[i]);
+  return local_subdomains_from_partition(A, ovlp, part, parts);
 }
 
 /** Returns the restriction of A to the region r: the rows and columns of the indices in r, numbered by r. A is a
