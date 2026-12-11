@@ -307,12 +307,12 @@ private:
     xs_.clear();
     pous_.clear();
     solvers_.clear(); // belongs to the old subdomain matrices, see setup_solvers()
-    for (const auto& sd : subdomains_) {
-      std::shared_ptr<LocalMat<T>> A_sub;
-      // A single local subdomain that is the whole overlapping subdomain shares the matrix. With several, the matrices
-      // are copies, because the elimination of the boundary below modifies the matrix and the others are taken from it
-      if (whole_subdomain()) A_sub = A_full;
-      else A_sub = submatrix(*A_full, sd.region);
+    // A single local subdomain that is the whole overlapping subdomain shares the matrix. With several, the matrices
+    // are copies, because the elimination of the boundary below modifies the matrix and the others are taken from it
+    auto A_subs = whole_subdomain() ? std::vector<std::shared_ptr<LocalMat<T>>>{A_full} : submatrices(*A_full, std::span<const LocalSubdomain>(subdomains_));
+    for (std::size_t j = 0; j < subdomains_.size(); ++j) {
+      const auto& sd = subdomains_[j];
+      auto& A_sub = A_subs[j];
       if (eliminate_boundary_) {
         std::vector<Index> boundary;
         for (Index k = 0; k < std::ssize(sd.layer); ++k)
