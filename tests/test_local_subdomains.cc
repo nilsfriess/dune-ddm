@@ -11,6 +11,7 @@
 #include "ddm/impl/prec/coarse_spaces/ring.hh"
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/impl/prec/schwarz.hh"
+#include "ddm/impl/prec/two_level_schwarz.hh"
 #include "ddm/index.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
@@ -406,7 +407,7 @@ TestSuite test_harmonic(const FineLevel<double>& fine, const Mat<double>& A, con
 }
 
 // z = M^{-1} r for r with the values of a smooth function at the vertices, which is consistent. Collective
-Vec<double> apply_to_smooth_rhs(SchwarzPrec<double>& prec, const Laplacian& L)
+Vec<double> apply_to_smooth_rhs(Prec<double>& prec, const Laplacian& L)
 {
   auto r = L.A->create_range_vector();
   {
@@ -431,7 +432,8 @@ double max_difference(const Vec<double>& a, const Vec<double>& b)
 
 /* A SchwarzPrec that is given the subdomain layout of another one (see SubdomainLayout) is the same preconditioner.
  * With one local subdomain, the layout is also given with a region of all indices instead of the whole subdomain, so
- * that apply() takes the path for several local subdomains. Collective
+ * that apply() takes the path for several local subdomains. The same for a TwoLevelSchwarzPrec with GenEO, whose fine
+ * level is given the layout (which takes precedence over the number of local subdomains in the config). Collective
  */
 TestSuite test_given_layout(const Laplacian& L, int overlap, int local_subdomains)
 {
@@ -459,6 +461,19 @@ TestSuite test_given_layout(const Laplacian& L, int overlap, int local_subdomain
     const double diff_general = max_difference(apply_to_smooth_rhs(general, L), z);
     t.check(diff_general < 1e-14, std::format("rank {}: with the subdomain as a region of all indices, the result differs by {}", mpi_rank(), diff_general));
   }
+
+  // The config of the one given the layout asks for one local subdomain: the layout must take precedence
+  Dune::ParameterTree two_level;
+  two_level["overlap"] = std::to_string(overlap);
+  two_level["fine.variant"] = "restricted";
+  two_level["coarse_mode"] = "deflated";
+  two_level["coarse_space_type"] = "geneo";
+  two_level["coarse_space.eigensolver.nev"] = "3";
+  TwoLevelSchwarzPrec<double> given_two_level(two_level, L.A, layout);
+  two_level["fine.local_subdomains"] = std::to_string(local_subdomains);
+  TwoLevelSchwarzPrec<double> computed_two_level(two_level, L.A);
+  const double diff_two_level = max_difference(apply_to_smooth_rhs(given_two_level, L), apply_to_smooth_rhs(computed_two_level, L));
+  t.check(diff_two_level < 1e-12, std::format("rank {}: the two-level method with the layout differs by {}", mpi_rank(), diff_two_level));
   return t;
 }
 

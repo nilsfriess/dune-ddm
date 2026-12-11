@@ -11,11 +11,13 @@
 #include "ddm/logger.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/prec/prec.hh"
+#include "ddm/region.hh"
 #include "ddm/vec/vec.hh"
 
 #include <dune/common/parametertree.hh>
 #include <dune/istl/solvercategory.hh>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -38,12 +40,31 @@ namespace ddm {
 template <class T>
 class TwoLevelSchwarzPrec final : public Prec<T> {
 public:
-  // Collective
+  // Collective. The subdomains of the fine level are built from A (see SchwarzPrec)
   TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
+      : TwoLevelSchwarzPrec(config, std::move(A), std::nullopt)
+  {
+  }
+
+  // Collective. The subdomains of the fine level are the ones of the layout (see SubdomainLayout and SchwarzPrec), e.g.
+  // on a coarse level of a multilevel method
+  TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, SubdomainLayout layout)
+      : TwoLevelSchwarzPrec(config, std::move(A), std::optional<SubdomainLayout>(std::move(layout)))
+  {
+  }
+
+  // On a single rank, the matrix is sequential, and so is the preconditioner
+  Dune::SolverCategory::Category category() const override
+  {
+    return this->mat()->category();
+  }
+
+private:
+  TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::optional<SubdomainLayout> layout)
       : Prec<T>(std::move(A))
       , setup_event_(start_setup_event())
       , deflated_(parse_coarse_mode(config.get("coarse_mode", "additive")))
-      , schwarz_(fine_config(config), this->mat(), /*defer_factorization=*/true)
+      , schwarz_(make_fine_level(fine_config(config), this->mat(), std::move(layout)))
       , tmp_(this->mat()->create_domain_vector())
       , res_(this->mat()->create_range_vector())
       , apply_event_(Logger::get().registerOrGetEvent("Two-level Schwarz", "apply"))
@@ -100,13 +121,14 @@ public:
     logger.endEvent(setup_event_);
   }
 
-  // On a single rank, the matrix is sequential, and so is the preconditioner
-  Dune::SolverCategory::Category category() const override
+  // The fine level, with the subdomains of the layout if there is one. Returned by value into the member: guaranteed
+  // copy elision, SchwarzPrec is not movable
+  static SchwarzPrec<T> make_fine_level(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::optional<SubdomainLayout> layout)
   {
-    return this->mat()->category();
+    if (layout) return SchwarzPrec<T>(config, std::move(A), std::move(*layout), /*defer_factorization=*/true);
+    return SchwarzPrec<T>(config, std::move(A), /*defer_factorization=*/true);
   }
 
-private:
   // Registers and starts the setup event. Called in the member initializer list, so the event also covers the
   // construction of the fine level
   static Logger::Event* start_setup_event()
