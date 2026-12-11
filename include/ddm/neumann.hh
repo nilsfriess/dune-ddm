@@ -8,9 +8,11 @@
 #include "ddm/overlap.hh"
 #include "ddm/region.hh"
 
+#include <algorithm>
 #include <cstddef>
 #include <dune/common/parametertree.hh>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -113,6 +115,22 @@ public:
       }
       DDM_ASSERT(v == values.size(), "NeumannAssembler: peer {} sent {} values, but its blocks need {}", peer, values.size(), v);
     }
+
+    // Sort the blocks by their smallest dof (counting sort), so that matrix() only looks at the blocks that start in the
+    // region instead of all blocks
+    const auto n_blocks = element_blocks->size() + received_.size();
+    const auto min_dof = [&](std::size_t id) {
+      const auto dofs = block_dofs(id);
+      return dofs.empty() ? Index{-1} : *std::ranges::min_element(dofs);
+    };
+    by_min_dof_offsets_.assign(ovlp_->layer.size() + 1, 0);
+    for (std::size_t id = 0; id < n_blocks; ++id)
+      if (const auto i = min_dof(id); i >= 0) ++by_min_dof_offsets_[i + 1];
+    std::partial_sum(by_min_dof_offsets_.begin(), by_min_dof_offsets_.end(), by_min_dof_offsets_.begin());
+    by_min_dof_.resize(by_min_dof_offsets_.back());
+    auto next = by_min_dof_offsets_;
+    for (std::size_t id = 0; id < n_blocks; ++id)
+      if (const auto i = min_dof(id); i >= 0) by_min_dof_[next[i]++] = id;
   }
 
   /** @brief Get the Neumann matrix on a region of our overlapping subdomain
@@ -132,20 +150,22 @@ public:
 
     // Calls f(dofs, values) for every block (ours and the received ones) with all dofs in the region, with its dofs
     // in the numbering of the region. Our blocks only contain original indices, which have the same number in the
-    // overlapping index set, so both kinds of blocks are numbered by the overlapping index set.
+    // overlapping index set, so both kinds of blocks are numbered by the overlapping index set. A block inside of the
+    // region starts in the region, so only the blocks whose smallest dof is in the region are checked.
     std::vector<Index> dofs;
     const auto for_each_block_in_region = [&](auto&& f) {
-      for (const auto* blocks : {A_->element_blocks(), &received_}) {
-        for (std::size_t b = 0; b < blocks->size(); ++b) {
+      for (auto i : region.indices()) {
+        for (auto p = by_min_dof_offsets_[i]; p < by_min_dof_offsets_[i + 1]; ++p) {
+          const auto id = by_min_dof_[p];
           dofs.clear();
           bool inside = true;
-          for (auto i : blocks->dofs(b)) {
-            const auto k = region.region_index(i);
+          for (auto d : block_dofs(id)) {
+            const auto k = region.region_index(d);
             inside = inside && k >= 0;
             if (!inside) break;
             dofs.push_back(k);
           }
-          if (inside) f(std::span<const Index>(dofs), blocks->values(b));
+          if (inside) f(std::span<const Index>(dofs), block_values(id));
         }
       }
     };
@@ -164,8 +184,25 @@ public:
   }
 
 private:
+  // Block id: our blocks are 0, ..., n - 1 (n = A_->element_blocks()->size()), the received ones n, n + 1, ...
+  std::span<const Index> block_dofs(std::size_t id) const
+  {
+    const auto* own = A_->element_blocks();
+    return id < own->size() ? own->dofs(id) : received_.dofs(id - own->size());
+  }
+
+  std::span<const T> block_values(std::size_t id) const
+  {
+    const auto* own = A_->element_blocks();
+    return id < own->size() ? own->values(id) : received_.values(id - own->size());
+  }
+
   std::shared_ptr<const Mat<T>> A_; ///< the matrix whose element blocks the Neumann matrices are built from
   std::shared_ptr<const Overlap> ovlp_;
   ElementBlocks<T> received_; ///< the neighbours' blocks inside of our overlapping subdomain, numbered by the overlapping index set
+  /// The ids of all non-empty blocks (see block_dofs()), sorted by their smallest dof i: those of dof i are at
+  /// [by_min_dof_offsets_[i], by_min_dof_offsets_[i + 1])
+  std::vector<std::size_t> by_min_dof_;
+  std::vector<Index> by_min_dof_offsets_;
 };
 } // namespace ddm
