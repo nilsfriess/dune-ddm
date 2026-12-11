@@ -138,9 +138,10 @@ public:
     return this->mat()->category();
   }
 
-  // The config of the fine level of config: the subtree "fine", but the overlap and the partition of unity can also be set on the
-  // two-level method itself (key "overlap", subtree "pou"), which then take precedence. Unlike for the one-level method, overlap 0 is not allowed: the
-  // coarse space needs a partition of unity that vanishes on the outermost layer.
+  // The config of the fine level of config: the subtree "fine", but the overlap and the partition of unity can also be
+  // set on the two-level method itself (key "overlap", subtree "pou"), which then take precedence. Unlike for the
+  // one-level method, overlap 0 is not allowed: the coarse space needs a partition of unity that vanishes on the
+  // outermost layer.
   static Dune::ParameterTree fine_config(const Dune::ParameterTree& config)
   {
     auto fine = config.sub("fine");

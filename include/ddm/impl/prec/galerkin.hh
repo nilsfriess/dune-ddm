@@ -266,8 +266,8 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
 }
 } // namespace detail
 
-/** Solves the coarse problem of a CoarseCorrection instead of the direct solve on rank 0, e.g. approximately on the next
- *  level of a multilevel method (see NextLevelSolve).
+/** Solves the coarse problem of a CoarseCorrection instead of the direct solve on rank 0, e.g. approximately on the
+ *  next level of a multilevel method (see NextLevelSolve).
  */
 template <class T>
 class CoarseSolve {

@@ -1,6 +1,6 @@
 // Tests of the multilevel Schwarz method: the coarse correction with its coarse problem solved on the next level (see
-// NextLevelSolve), the config of the levels, and the multilevel preconditioner (see MultilevelSchwarzPrec): equal to the
-// two-level one with two levels, and GMRES converges with it. Run on 1, 2 and 4 ranks.
+// NextLevelSolve), the config of the levels, and the multilevel preconditioner (see MultilevelSchwarzPrec): equal to
+// the two-level one with two levels, and GMRES converges with it. Run on 1, 2 and 4 ranks.
 
 #include "ddm/coarse_level.hh"
 #include "ddm/coarse_space.hh"
@@ -164,8 +164,8 @@ TestSuite test_level_config()
   t.check(level2.get("overlap", "") == "3" && level2.get("coarse_mode", "") == "additive", "level 2: the config of level 2 does not override the defaults");
   t.check(level2.get("coarse_space.eigensolver.nev", "") == "5", "level 2: the config of level 1 was used");
 
-  // The config of all levels overrides the defaults, also with fine.overlap and fine.pou.type, which the overlap and the
-  // partition of unity of the two-level method would override
+  // The config of all levels overrides the defaults, also with fine.overlap and fine.pou.type, which the overlap and
+  // the partition of unity of the two-level method would override
   Dune::ParameterTree all;
   all["fine.overlap"] = "1";
   all["fine.pou.type"] = "distance";
