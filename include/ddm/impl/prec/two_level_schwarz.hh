@@ -16,6 +16,7 @@
 
 #include <dune/common/parametertree.hh>
 #include <dune/istl/solvercategory.hh>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,27 +41,33 @@ namespace ddm {
 template <class T>
 class TwoLevelSchwarzPrec final : public Prec<T> {
 public:
+  /** Builds the next level of a multilevel method (see MultilevelSchwarzPrec) from the matrix and the coarse space of
+   *  this level: returns the solve of the coarse problem on the next level (see NextLevelSolve), or nullptr if the
+   *  coarse problem is to be solved directly on rank 0. Must return nullptr on all ranks or on none. Collective on the
+   *  communicator of the matrix.
+   */
+  using NextLevelBuilder = std::function<std::unique_ptr<CoarseSolve<T>>(const Mat<T>& A, const CoarseSpace<T>& cs)>;
+
   // Collective. The subdomains of the fine level are built from A (see SchwarzPrec)
   TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
-      : TwoLevelSchwarzPrec(config, std::move(A), std::nullopt)
+      : TwoLevelSchwarzPrec(config, std::move(A), std::nullopt, {})
   {
   }
 
   // Collective. The subdomains of the fine level are the ones of the layout (see SubdomainLayout and SchwarzPrec), e.g.
   // on a coarse level of a multilevel method
   TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, SubdomainLayout layout)
-      : TwoLevelSchwarzPrec(config, std::move(A), std::optional<SubdomainLayout>(std::move(layout)))
+      : TwoLevelSchwarzPrec(config, std::move(A), std::optional<SubdomainLayout>(std::move(layout)), {})
   {
   }
 
-  // On a single rank, the matrix is sequential, and so is the preconditioner
-  Dune::SolverCategory::Category category() const override
-  {
-    return this->mat()->category();
-  }
-
-private:
-  TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::optional<SubdomainLayout> layout)
+  /** As a level of a multilevel method. Collective.
+   *
+   *  @param layout the subdomains of the fine level (see SubdomainLayout); without one, they are built from A
+   *  @param next_level builds the solve of the coarse problem on the next level; if it is empty or returns nullptr, the
+   *         coarse problem is solved directly on rank 0
+   */
+  TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::optional<SubdomainLayout> layout, const NextLevelBuilder& next_level)
       : Prec<T>(std::move(A))
       , setup_event_(start_setup_event())
       , deflated_(parse_coarse_mode(config.get("coarse_mode", "additive")))
@@ -105,13 +112,17 @@ private:
     logger.set_stat("Coarse space/basis size", static_cast<double>(coarse_space_->size()));
     logger.phase_barrier(comm);
 
-    // The matrix of every block of the coarse space: the matrix on the whole overlapping index set for a single block
-    // that covers all indices, otherwise the matrix of the block's local subdomain
-    std::vector<const LocalMat<T>*> A_blocks;
-    if (coarse_space_->blocks().size() == 1 && coarse_space_->blocks()[0].covers_all()) A_blocks.push_back(schwarz_.get_full_overlapping_mat().get());
-    else
-      for (const auto& A_sub : schwarz_.get_overlapping_mats()) A_blocks.push_back(&A_sub->local());
-    coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), A_blocks, coarse_space_);
+    auto coarse_solve = next_level ? next_level(*this->mat(), *coarse_space_) : nullptr;
+    if (coarse_solve) coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), coarse_space_, std::move(coarse_solve));
+    else {
+      // The matrix of every block of the coarse space: the matrix on the whole overlapping index set for a single block
+      // that covers all indices, otherwise the matrix of the block's local subdomain
+      std::vector<const LocalMat<T>*> A_blocks;
+      if (coarse_space_->blocks().size() == 1 && coarse_space_->blocks()[0].covers_all()) A_blocks.push_back(schwarz_.get_full_overlapping_mat().get());
+      else
+        for (const auto& A_sub : schwarz_.get_overlapping_mats()) A_blocks.push_back(&A_sub->local());
+      coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), A_blocks, coarse_space_);
+    }
     logger.phase_barrier(comm);
 
     if (!needs_fine_solver) {
@@ -121,6 +132,29 @@ private:
     logger.endEvent(setup_event_);
   }
 
+  // On a single rank, the matrix is sequential, and so is the preconditioner
+  Dune::SolverCategory::Category category() const override
+  {
+    return this->mat()->category();
+  }
+
+  // The config of the fine level of config: the subtree "fine", but the overlap and the partition of unity can also be set on the
+  // two-level method itself (key "overlap", subtree "pou"), which then take precedence. Unlike for the one-level method, overlap 0 is not allowed: the
+  // coarse space needs a partition of unity that vanishes on the outermost layer.
+  static Dune::ParameterTree fine_config(const Dune::ParameterTree& config)
+  {
+    auto fine = config.sub("fine");
+    if (config.hasKey("overlap")) fine["overlap"] = config["overlap"];
+    if (config.hasSub("pou")) {
+      const auto& pou = config.sub("pou");
+      for (const auto& key : pou.getValueKeys()) fine["pou." + key] = pou[key];
+    }
+    const int overlap = fine.get("overlap", 1);
+    DDM_CHECK(overlap >= 1, "two-level schwarz: the overlap must be at least 1, got {}", overlap);
+    return fine;
+  }
+
+private:
   // The fine level, with the subdomains of the layout if there is one. Returned by value into the member: guaranteed
   // copy elision, SchwarzPrec is not movable
   static SchwarzPrec<T> make_fine_level(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::optional<SubdomainLayout> layout)
@@ -152,22 +186,6 @@ private:
   {
     DDM_CHECK(mode == "additive" || mode == "deflated", "two-level schwarz: unknown coarse_mode '{}', expected 'additive' or 'deflated'", mode);
     return mode == "deflated";
-  }
-
-  // The config of the fine level: the subtree "fine", but the overlap and the partition of unity can also be set on the
-  // two-level method itself (key "overlap", subtree "pou"), which then take precedence. Unlike for the one-level method, overlap 0 is not allowed: the
-  // coarse space needs a partition of unity that vanishes on the outermost layer.
-  static Dune::ParameterTree fine_config(const Dune::ParameterTree& config)
-  {
-    auto fine = config.sub("fine");
-    if (config.hasKey("overlap")) fine["overlap"] = config["overlap"];
-    if (config.hasSub("pou")) {
-      const auto& pou = config.sub("pou");
-      for (const auto& key : pou.getValueKeys()) fine["pou." + key] = pou[key];
-    }
-    const int overlap = fine.get("overlap", 1);
-    DDM_CHECK(overlap >= 1, "two-level schwarz: the overlap must be at least 1, got {}", overlap);
-    return fine;
   }
 
   void do_apply(Vec<T>& z, const Vec<T>& r) override

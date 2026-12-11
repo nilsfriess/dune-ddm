@@ -20,7 +20,6 @@
 #include <cmath>
 #include <cstddef>
 #include <dune/common/parallel/mpihelper.hh>
-#include <dune/common/parallel/mpitraits.hh>
 #include <dune/common/parametertree.hh>
 #include <dune/common/test/testsuite.hh>
 #include <format>
@@ -28,7 +27,6 @@
 #include <memory>
 #include <mpi.h>
 #include <set>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,21 +41,6 @@ const std::vector<std::string> next_level_cases{"geneo", "msgfem two_sided"};
 const CoarseSpaceCase& case_named(const std::string& name)
 {
   return *std::ranges::find(coarse_space_cases, name, &CoarseSpaceCase::name);
-}
-
-/* True if one of the local subdomains of the ranks covers all indices of the matrix M of the next level. It then has
- * no boundary for the harmonic functions of MS-GFEM, as on the fine level with one rank and one local subdomain.
- * Collective on the communicator of M
- */
-bool some_subdomain_covers_all(const Mat<double>& M, std::span<const LocalSubdomain> subdomains)
-{
-  MPI_Comm comm = M.communication()->communication_pattern().communicator();
-  const int rank = M.communication()->rank();
-  Index n = std::ranges::count_if(M.communication()->roots(), [&](const auto& node) { return node.rank == rank; });
-  MPI_Allreduce(MPI_IN_PLACE, &n, 1, Dune::MPITraits<Index>::getType(), MPI_SUM, comm);
-  int covers = std::ranges::any_of(subdomains, [&](const auto& sd) { return sd.region.size() == n; }) ? 1 : 0;
-  MPI_Allreduce(MPI_IN_PLACE, &covers, 1, MPI_INT, MPI_LOR, comm);
-  return covers != 0;
 }
 
 /* The layout of the next level (see next_level_layout()):

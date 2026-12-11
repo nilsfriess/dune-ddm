@@ -1,9 +1,12 @@
 // Tests of the multilevel Schwarz method: the coarse correction with its coarse problem solved on the next level (see
-// NextLevelSolve). Run on 1, 2 and 4 ranks.
+// NextLevelSolve), the config of the levels, and the multilevel preconditioner (see MultilevelSchwarzPrec): equal to the
+// two-level one with two levels, and GMRES converges with it. Run on 1, 2 and 4 ranks.
 
 #include "ddm/coarse_level.hh"
 #include "ddm/coarse_space.hh"
 #include "ddm/impl/prec/galerkin.hh"
+#include "ddm/impl/prec/multilevel.hh"
+#include "ddm/impl/prec/two_level_schwarz.hh"
 #include "ddm/index.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/prec/prec.hh"
@@ -32,6 +35,16 @@ namespace {
 const CoarseSpaceCase& case_named(const std::string& name)
 {
   return *std::ranges::find(coarse_space_cases, name, &CoarseSpaceCase::name);
+}
+
+// The consistent vector r_gid = sin(0.3 gid + 0.2) of A
+Vec<double> smooth_vector(const Mat<double>& A)
+{
+  const auto& roots = A.communication()->roots();
+  auto r = A.create_range_vector();
+  auto view = r.host_view(ddm::write);
+  for (Index i = 0; i < r.size(); ++i) view[i] = std::sin(0.3 * static_cast<double>(roots[i].gid) + 0.2);
+  return r;
 }
 
 /* Solves with the matrix A: GMRES with the one-level Schwarz method to a reduction of 1e-13. Remembers whether every
@@ -96,13 +109,7 @@ TestSuite test_next_level_solve(const Laplacian& L, int local_subdomains, const 
   if (next.M) exact = std::make_shared<ExactSolve>(next.M);
   CoarseCorrection<double> through_next(Dune::ParameterTree{}, L.A, cs, std::make_unique<NextLevelSolve<double>>(*cs, next.M, exact));
 
-  // r_gid = sin(0.3 gid + 0.2) is consistent
-  const auto& roots = L.A->communication()->roots();
-  auto r = L.A->create_range_vector();
-  {
-    auto view = r.host_view(ddm::write);
-    for (Index i = 0; i < r.size(); ++i) view[i] = std::sin(0.3 * static_cast<double>(roots[i].gid) + 0.2);
-  }
+  const auto r = smooth_vector(*L.A);
   auto z_direct = L.A->create_domain_vector();
   auto z_next = L.A->create_domain_vector();
   direct.apply(z_direct, r);
@@ -125,15 +132,160 @@ TestSuite test_next_level_solve(const Laplacian& L, int local_subdomains, const 
   if (exact) t.check(exact->converged(), std::format("rank {}: GMRES on the next level did not converge", mpi_rank()));
   return t;
 }
+
+/* The config of every level (see MultilevelSchwarzPrec::level_config()): the defaults, overridden by the config of all
+ * levels, overridden by the one of the level. Not collective
+ */
+TestSuite test_level_config()
+{
+  TestSuite t("level config");
+  using Multilevel = MultilevelSchwarzPrec<double>;
+  Dune::ParameterTree config;
+  config["type"] = "multilevel";
+  config["levels"] = "4";
+  config["coarse_space_type"] = "geneo";
+  config["coarse_space.eigensolver.nev"] = "5";
+  config["level1.coarse_space.eigensolver.nev"] = "7";
+  config["level2.overlap"] = "3";
+  config["level2.coarse_mode"] = "additive";
+
+  const auto level0 = Multilevel::level_config(config, 0);
+  t.check(!level0.hasKey("type") && !level0.hasKey("levels") && !level0.hasSub("level1") && !level0.hasSub("level2"), "level 0: type, levels or the subtrees of the levels were copied");
+  t.check(level0.get("coarse_mode", "") == "deflated" && level0.get("fine.variant", "") == "restricted", "level 0: the defaults of all levels are missing");
+  t.check(!level0.hasKey("overlap") && !level0.hasKey("pou.type") && !level0.hasKey("aggregate_size"), "level 0 has the defaults of the coarse levels");
+  t.check(level0.get("coarse_space_type", "") == "geneo" && level0.get("coarse_space.eigensolver.nev", "") == "5", "level 0: the config of all levels is missing");
+
+  const auto level1 = Multilevel::level_config(config, 1);
+  t.check(level1.get("coarse_space.eigensolver.nev", "") == "7", "level 1: the config of level 1 does not override the one of all levels");
+  t.check(level1.get("overlap", "") == "2" && level1.get("pou.type", "") == "boolean" && level1.get("aggregate_size", "") == "16", "level 1: the defaults of the coarse levels are missing");
+  t.check(level1.get("coarse_mode", "") == "deflated", "level 1: the config of level 2 was used");
+
+  const auto level2 = Multilevel::level_config(config, 2);
+  t.check(level2.get("overlap", "") == "3" && level2.get("coarse_mode", "") == "additive", "level 2: the config of level 2 does not override the defaults");
+  t.check(level2.get("coarse_space.eigensolver.nev", "") == "5", "level 2: the config of level 1 was used");
+
+  // The config of all levels overrides the defaults, also with fine.overlap and fine.pou.type, which the overlap and the
+  // partition of unity of the two-level method would override
+  Dune::ParameterTree all;
+  all["fine.overlap"] = "1";
+  all["fine.pou.type"] = "distance";
+  all["coarse_mode"] = "additive";
+  all["fine.variant"] = "additive";
+  all["aggregate_size"] = "8";
+  const auto coarse = Multilevel::level_config(all, 1);
+  t.check(!coarse.hasKey("overlap") && !coarse.hasKey("pou.type"), "the defaults overlap and pou.type override fine.overlap and fine.pou.type");
+  t.check(coarse.get("coarse_mode", "") == "additive" && coarse.get("fine.variant", "") == "additive" && coarse.get("aggregate_size", "") == "8",
+          "the defaults override the config of all levels");
+  return t;
+}
+
+// The multilevel preconditioner of config (without its type) for A, created through the registry. Collective
+std::shared_ptr<MultilevelSchwarzPrec<double>> multilevel(const Dune::ParameterTree& config, std::shared_ptr<const Mat<double>> A)
+{
+  auto with_type = config;
+  with_type["type"] = "multilevel";
+  return std::dynamic_pointer_cast<MultilevelSchwarzPrec<double>>(create_prec<double>(with_type, std::move(A)));
+}
+
+/* The multilevel method with config, which builds only two levels, is the two-level method with the same config and
+ * the defaults of the multilevel method on level 0 (deflated, restricted). Collective
+ */
+TestSuite test_equals_two_level(const Laplacian& L, const Dune::ParameterTree& config, const std::string& name)
+{
+  TestSuite t(std::format("equal to the two-level method, {}", name));
+  const auto ml = multilevel(config, L.A);
+  t.require(ml != nullptr, "the registry does not create a MultilevelSchwarzPrec for the type multilevel");
+  t.check(ml->levels() == 2, std::format("{} levels instead of 2", ml->levels()));
+
+  auto two_level_config = config;
+  two_level_config["coarse_mode"] = "deflated";
+  two_level_config["fine.variant"] = "restricted";
+  TwoLevelSchwarzPrec<double> two_level(two_level_config, L.A);
+
+  const auto r = smooth_vector(*L.A);
+  auto z_ml = L.A->create_domain_vector();
+  auto z_two_level = L.A->create_domain_vector();
+  ml->apply(z_ml, r);
+  two_level.apply(z_two_level, r);
+  double difference = 0;
+  double size = 0;
+  {
+    const auto a = std::as_const(z_two_level).host_view(ddm::read);
+    const auto b = std::as_const(z_ml).host_view(ddm::read);
+    for (Index i = 0; i < r.size(); ++i) {
+      difference = std::max(difference, std::abs(a[i] - b[i]));
+      size = std::max(size, std::abs(a[i]));
+    }
+  }
+  t.check(difference <= 1e-12 * size, std::format("rank {}: the multilevel method differs from the two-level method by {}, its entries are up to {}", mpi_rank(), difference, size));
+  return t;
+}
+
+/* GMRES with the multilevel method with config converges for A in at most max_iterations iterations, and the method
+ * builds `levels` levels. Collective
+ */
+TestSuite test_converges(const Laplacian& L, const Dune::ParameterTree& config, int levels, int max_iterations, const std::string& name)
+{
+  TestSuite t(std::format("GMRES converges, {}", name));
+  const auto ml = multilevel(config, L.A);
+  t.require(ml != nullptr, "the registry does not create a MultilevelSchwarzPrec for the type multilevel");
+  t.check(ml->levels() == levels, std::format("{} levels instead of {}", ml->levels(), levels));
+
+  Dune::ParameterTree solver_config;
+  solver_config["type"] = "gmres";
+  solver_config["reduction"] = "1e-8";
+  solver_config["maxit"] = "200";
+  const auto solver = create_solver<double>(solver_config, L.A, ml);
+  const auto b = smooth_vector(*L.A);
+  auto x = L.A->create_domain_vector();
+  x.zero();
+  solver->solve(b, x);
+  const auto& result = solver->last_result();
+  t.check(result.converged && result.iterations <= max_iterations,
+          std::format("GMRES: converged {}, reduction {} after {} iterations, at most {} expected", result.converged, result.reduction, result.iterations, max_iterations));
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
   Dune::MPIHelper::instance(argc, argv);
   TestSuite t;
+  t.subTest(test_level_config());
 
   const auto L = laplacian(64);
   for (const std::string name : {"geneo", "msgfem two_sided"})
     for (Index aggregate_size : {1, 4}) t.subTest(test_next_level_solve(L, 4, case_named(name), aggregate_size));
+
+  Dune::ParameterTree config;
+  config["overlap"] = "2";
+  config["fine.local_subdomains"] = "4";
+  config["coarse_space_type"] = "geneo";
+  config["coarse_space.eigensolver.nev"] = "4";
+  config["levels"] = "2";
+  t.subTest(test_equals_two_level(L, config, "levels 2"));
+  config["levels"] = "3";
+  config["aggregate_size"] = "1000";
+  t.subTest(test_equals_two_level(L, config, "a single aggregate on level 1"));
+
+  // 64 subdomains on all numbers of ranks, aggregates of 4 subdomains: 16 subdomains on level 1, 4 on level 2. With
+  // overlap 2, one of the subdomains of level 2 would cover all of it, so there are only 3 levels. The two-level method
+  // needs 15 or 16 iterations
+  const auto L2 = laplacian(128);
+  for (const std::string name : {"geneo", "msgfem two_sided"}) {
+    const auto& c = case_named(name);
+    Dune::ParameterTree ml;
+    ml["fine.local_subdomains"] = std::to_string(64 / mpi_size());
+    ml["coarse_space_type"] = c.type;
+    ml["coarse_space.eigensolver.nev"] = "4";
+    for (const auto& [key, value] : c.config) ml["coarse_space." + key] = value;
+    ml["aggregate_size"] = "4";
+    for (int levels : {2, 3, 4}) {
+      ml["levels"] = std::to_string(levels);
+      t.subTest(test_converges(L2, ml, std::min(levels, 3), 20, std::format("{}, levels {}", c.name, levels)));
+    }
+    ml["level2.overlap"] = "1";
+    t.subTest(test_converges(L2, ml, 4, 20, std::format("{}, levels 4, overlap 1 on level 2", c.name)));
+  }
   return t.exit();
 }

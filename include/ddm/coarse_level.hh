@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <dune/common/parallel/mpitraits.hh>
 #include <dune/common/parametertree.hh>
 #include <map>
 #include <memory>
@@ -344,6 +345,24 @@ SubdomainLayout next_level_layout(const Mat<T>& M, int layers, const BlockNumber
   auto ovlp = std::make_shared<const Overlap>(extend_overlap(*M.communication(), M.local().pattern(), layers));
   const auto M_ovlp = overlapping_matrix(Dune::ParameterTree{}, M, *ovlp);
   return {.overlap = ovlp, .subdomains = local_subdomains_from_partition(*M_ovlp, *ovlp, part, parts)};
+}
+
+/** True if one of the local subdomains of some rank covers all indices of the matrix `M` of a level. Then it has no
+ *  boundary for the harmonic functions of MS-GFEM, and its local solve is a direct solve of the whole level, so a
+ *  multilevel method does not build such a level (see MultilevelSchwarzPrec). Collective on the communicator of `M`.
+ *
+ *  @param subdomains our local subdomains, on the overlapping index set of `M` (see SubdomainLayout)
+ */
+template <class T>
+bool some_subdomain_covers_all(const Mat<T>& M, std::span<const LocalSubdomain> subdomains)
+{
+  MPI_Comm comm = M.communication()->communication_pattern().communicator();
+  const int rank = M.communication()->rank();
+  Index n = std::ranges::count_if(M.communication()->roots(), [&](const auto& node) { return node.rank == rank; });
+  MPI_Allreduce(MPI_IN_PLACE, &n, 1, Dune::MPITraits<Index>::getType(), MPI_SUM, comm);
+  int covers = std::ranges::any_of(subdomains, [&](const auto& sd) { return sd.region.size() == n; }) ? 1 : 0;
+  MPI_Allreduce(MPI_IN_PLACE, &covers, 1, MPI_INT, MPI_LOR, comm);
+  return covers != 0;
 }
 
 /** Moves coarse vectors between a level and the next one (see next_level_matrix()). On the level, a coarse vector is
