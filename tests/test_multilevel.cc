@@ -307,5 +307,24 @@ int main(int argc, char** argv)
     ml["max_coarse_size"] = "63";
     t.subTest(test_converges(L2, ml, 3, 20, std::format("{}, levels 3, max_coarse_size 63, overlap 1 on level 2", c.name)));
   }
+
+  // An indefinite problem, -Laplace - 50 (Dirichlet on the left edge, between the 5th and 6th eigenvalue 42 and 62 of
+  // -Laplace), with the energy matrix -Laplace + 50 as its symmetric part: the two-sided MS-GFEM eigenproblems need it
+  // on every level. 17, 17 and 20 iterations; without the symmetric part on the coarse levels, the eigensolver of
+  // level 2 fails
+  Laplacian H = L2;
+  H.A = shifted_laplacian(L2, -50);
+  H.A->attach_symmetric_matrix(shifted_laplacian(L2, 50));
+  Dune::ParameterTree helmholtz;
+  helmholtz["fine.local_subdomains"] = std::to_string(64 / mpi_size());
+  helmholtz["coarse_space_type"] = "msgfem";
+  helmholtz["coarse_space.method"] = "two_sided";
+  helmholtz["coarse_space.eigensolver.nev"] = "4";
+  helmholtz["aggregate_size"] = "4";
+  helmholtz["level2.overlap"] = "1";
+  for (int levels : {2, 3, 4}) {
+    helmholtz["levels"] = std::to_string(levels);
+    t.subTest(test_converges(H, helmholtz, levels, 25, std::format("-Laplace - 50 with its energy matrix, msgfem two_sided, levels {}", levels)));
+  }
   return t.exit();
 }

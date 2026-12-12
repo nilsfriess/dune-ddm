@@ -110,6 +110,43 @@ inline std::array<double, 16> element_matrix()
   return K;
 }
 
+// The matrix on the vertices of L with the element matrix K on every element of L, recorded, with the communication
+// comm and unit rows at the Dirichlet vertices. Collective
+inline std::shared_ptr<Mat<double>> q1_matrix(const Laplacian& L, std::shared_ptr<Communication> comm, const std::array<double, 16>& K)
+{
+  const int n = L.n;
+  const Index N = static_cast<Index>(L.rows) * (n + 1);
+  // The local indices of the vertices of element (ex, ey), counterclockwise from the lower left one
+  const auto element = [&](int ex, int ey) {
+    const Index k = static_cast<Index>(ey - L.first_row) * (n + 1) + ex;
+    return std::array<Index, 4>{k, k + 1, k + n + 2, k + n + 1};
+  };
+  const int last = L.first_row + L.rows - 1;
+
+  Pattern pattern(N, N, 9);
+  for (int ey = L.first_row; ey < last; ++ey)
+    for (int ex = 0; ex < n; ++ex)
+      for (auto i : element(ex, ey))
+        for (auto j : element(ex, ey)) pattern.add(i, j);
+  pattern.finalize();
+
+  Dune::ParameterTree config;
+  config["record_values"] = "true";
+  auto A = create_mat<double>(config, pattern, std::move(comm));
+  for (int ey = L.first_row; ey < last; ++ey)
+    for (int ex = 0; ex < n; ++ex) {
+      const auto dofs = element(ex, ey);
+      A->add_values(dofs, dofs, K);
+    }
+  A->assemble();
+
+  std::vector<Index> dirichlet;
+  for (Index k = 0; k < N; ++k)
+    if (L.is_dirichlet(k)) dirichlet.push_back(k);
+  A->zero_rows(dirichlet);
+  return A;
+}
+
 // Collective
 inline Laplacian laplacian(int n)
 {
@@ -127,38 +164,21 @@ inline Laplacian laplacian(int n)
   // The first row of vertices is shared with the rank below, which owns it
   std::vector<CommunicationNodes> nodes(N);
   for (Index k = 0; k < N; ++k) nodes[k] = {.rank = (rank > 0 && L.y(k) == first) ? rank - 1 : rank, .gid = std::int64_t{L.y(k)} * (n + 1) + L.x(k)};
-  auto comm = std::make_shared<Communication>(MPI_COMM_WORLD, nodes);
-
-  // The local indices of the vertices of element (ex, ey), counterclockwise from the lower left one
-  const auto element = [&](int ex, int ey) {
-    const Index k = static_cast<Index>(ey - first) * (n + 1) + ex;
-    return std::array<Index, 4>{k, k + 1, k + n + 2, k + n + 1};
-  };
-
-  Pattern pattern(N, N, 9);
-  for (int ey = first; ey < last; ++ey)
-    for (int ex = 0; ex < n; ++ex)
-      for (auto i : element(ex, ey))
-        for (auto j : element(ex, ey)) pattern.add(i, j);
-  pattern.finalize();
-
-  Dune::ParameterTree config;
-  config["record_values"] = "true";
-  L.A = create_mat<double>(config, pattern, std::move(comm));
-
-  const auto K = element_matrix();
-  for (int ey = first; ey < last; ++ey)
-    for (int ex = 0; ex < n; ++ex) {
-      const auto dofs = element(ex, ey);
-      L.A->add_values(dofs, dofs, K);
-    }
-  L.A->assemble();
-
-  std::vector<Index> dirichlet;
-  for (Index k = 0; k < N; ++k)
-    if (L.is_dirichlet(k)) dirichlet.push_back(k);
-  L.A->zero_rows(dirichlet);
+  L.A = q1_matrix(L, std::make_shared<Communication>(MPI_COMM_WORLD, nodes), element_matrix());
   return L;
+}
+
+/** The matrix of L.A with the element matrices K + shift M instead of K, where M is the Q1 mass matrix of an element (a
+ *  square with side 1 / L.n): with a negative shift -k^2, the Helmholtz operator -Laplace - k^2, with a positive one
+ *  its energy matrix. The same rows, communication and Dirichlet rows as L.A. Collective
+ */
+inline std::shared_ptr<Mat<double>> shifted_laplacian(const Laplacian& L, double shift)
+{
+  const double h = 1. / L.n;
+  auto K = element_matrix();
+  const std::array<double, 16> M{4, 2, 1, 2, 2, 4, 2, 1, 1, 2, 4, 2, 2, 1, 2, 4};
+  for (std::size_t i = 0; i < K.size(); ++i) K[i] += shift * h * h / 36 * M[i];
+  return q1_matrix(L, L.A->communication(), K);
 }
 
 // The one-level Schwarz preconditioner for A with the given overlap, number of local subdomains per rank and type of

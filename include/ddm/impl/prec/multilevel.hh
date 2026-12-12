@@ -52,7 +52,9 @@ inline bool is_level_key(const std::string& key)
  *  levels. Level l + 1 is built from level l (see coarse_level.hh): its subdomains are aggregates of the subdomains of
  *  level l (see aggregate_blocks()), its matrix is P_l^H A_l P_l with the coarse space P_l of level l, distributed over
  *  the hosts of the aggregates (see next_level_matrix()), and the overlap of its subdomains consists of layers of whole
- *  blocks (see next_level_layout()).
+ *  blocks (see next_level_layout()). If A has a symmetric part (see Mat::attach_symmetric_matrix()), which then also
+ *  needs its element blocks, P_l^H A_sym,l P_l is the symmetric part of level l + 1, so that the coarse spaces of all
+ *  levels use it (e.g. MS-GFEM with method two_sided for non-symmetric or indefinite problems).
  *
  *  `levels` counts all levels, also the coarsest one, whose matrix is only built on rank 0 of the level before: with
  *  two levels, this is the two-level method. Without `levels`, the number of levels is not limited, and the first level
@@ -195,7 +197,27 @@ private:
     const auto hosted = coarse_elements_on_hosts(cs, keys, coarse_elements(A, cs, rows, keys), aggregates, hosts);
     const auto blocks = hosted_blocks(cs, aggregates, hosts);
     const UniqueComm next_comm = split_hosts(mpi_comm, hosts);
-    const std::shared_ptr<const Mat<T>> M = next_level_matrix<T>(config.sub("mat"), numbering, hosted, blocks, hosts, next_comm.get());
+    const std::shared_ptr<Mat<T>> M = next_level_matrix<T>(config.sub("mat"), numbering, hosted, blocks, hosts, next_comm.get());
+
+    // The symmetric part of A (see Mat::attach_symmetric_matrix()), which the coarse spaces use instead of A, e.g. the
+    // energy matrix of a non-symmetric or indefinite problem: P^H A_sym P, built in the same way, is the symmetric part
+    // of the next level
+    if (const auto& A_sym = A.get_symmetric_part()) {
+      DDM_CHECK(A_sym->element_blocks() != nullptr, "multilevel schwarz: building level {} needs the element blocks of the symmetric part of the matrix of level {}: assemble it with -record_values enabled",
+                level, level - 1);
+      const auto keys_sym = element_keys(*A_sym, rows);
+      const auto hosted_sym = coarse_elements_on_hosts(cs, keys_sym, coarse_elements(*A_sym, cs, rows, keys_sym), aggregates, hosts);
+      auto M_sym = next_level_matrix<T>(config.sub("mat"), numbering, hosted_sym, blocks, hosts, next_comm.get());
+      if (M) {
+        const auto& roots = M->communication()->roots();
+        const auto& roots_sym = M_sym->communication()->roots();
+        DDM_CHECK(std::ranges::equal(roots, roots_sym, [](const auto& a, const auto& b) { return a.gid == b.gid && a.rank == b.rank; }),
+                  "multilevel schwarz: on level {}, the symmetric part has other local indices ({}) than the matrix ({}); the element blocks of the matrix and of its symmetric "
+                  "part of level {} have to couple the same dofs",
+                  level, roots_sym.size(), roots.size(), level - 1);
+        M->attach_symmetric_matrix(std::move(M_sym));
+      }
+    }
 
     // On the hosts
     std::optional<SubdomainLayout> layout;
