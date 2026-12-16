@@ -18,6 +18,9 @@ namespace ddm {
 /** A part of the overlapping subdomain of an Overlap, e.g. a ring along its boundary. Matrices and vectors on a region
  *  are numbered by the region: region index r is the subdomain index subdomain_index(r). The region indices are in the
  *  same order as their subdomain indices.
+ *
+ *  A region only stores its own indices, so that a rank can have many regions, e.g. many local subdomains, whose sizes
+ *  add up to about the size of its overlapping subdomain.
  */
 class Region {
 public:
@@ -33,7 +36,7 @@ public:
     Region r;
     r.indices_.resize(subdomain_size);
     std::iota(r.indices_.begin(), r.indices_.end(), Index{0});
-    r.region_index_ = r.indices_;
+    r.subdomain_size_ = subdomain_size;
     r.is_subdomain_ = true;
     return r;
   }
@@ -44,9 +47,8 @@ public:
     DDM_CHECK(std::ranges::is_sorted(indices) && std::ranges::adjacent_find(indices) == indices.end(), "Region::from_indices: the indices must be ascending");
     DDM_CHECK(indices.empty() || (indices.front() >= 0 && indices.back() < subdomain_size), "Region::from_indices: the indices must be in [0, {})", subdomain_size);
     Region r;
-    r.region_index_.assign(subdomain_size, -1);
-    for (Index k = 0; k < std::ssize(indices); ++k) r.region_index_[indices[k]] = k;
     r.indices_ = std::move(indices);
+    r.subdomain_size_ = subdomain_size;
     return r;
   }
 
@@ -65,7 +67,7 @@ public:
   // The number of indices in the overlapping subdomain the region was created for
   Index subdomain_size() const
   {
-    return std::ssize(region_index_);
+    return subdomain_size_;
   }
 
   // The subdomain index of every region index, ascending
@@ -81,11 +83,14 @@ public:
     return indices_[region_index];
   }
 
-  // The region index of a subdomain index, -1 if it is not in the region
+  // The region index of a subdomain index, -1 if it is not in the region. A binary search in the indices, so a loop over
+  // all indices of a region (e.g. in submatrix()) better fills a map from subdomain to region indices first.
   Index region_index(Index subdomain_index) const
   {
-    DDM_ASSERT(0 <= subdomain_index && subdomain_index < std::ssize(region_index_), "Region: subdomain index {} out of range for {} indices", subdomain_index, region_index_.size());
-    return region_index_[subdomain_index];
+    DDM_ASSERT(0 <= subdomain_index && subdomain_index < subdomain_size_, "Region: subdomain index {} out of range for {} indices", subdomain_index, subdomain_size_);
+    if (is_subdomain_) return subdomain_index;
+    const auto it = std::ranges::lower_bound(indices_, subdomain_index);
+    return it != indices_.end() && *it == subdomain_index ? static_cast<Index>(it - indices_.begin()) : Index{-1};
   }
 
   // Maps subdomain indices to region indices, e.g. to get the Dirichlet dofs in the numbering of the region. Indices
@@ -111,8 +116,8 @@ public:
   }
 
 private:
-  std::vector<Index> indices_;      ///< region index -> subdomain index
-  std::vector<Index> region_index_; ///< subdomain index -> region index, -1 outside the region
+  std::vector<Index> indices_; ///< region index -> subdomain index
+  Index subdomain_size_ = 0;
   bool is_subdomain_ = false;
 };
 
@@ -210,28 +215,27 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
     std::vector<int> layer(indices.size());
     for (std::size_t k = 0; k < indices.size(); ++k) layer[k] = dist[indices[k]];
     for (auto i : indices) dist[i] = -1;
-    // TODO(20261127-144929): The region stores a map of the size of the whole overlapping index set, per local subdomain
     result.push_back({Region::from_indices(n_ext, std::move(indices)), std::move(layer)});
   }
   return result;
 }
 
-/** Returns the restriction of A to the region r: the rows and columns of the indices in r, numbered by r. A is a
- *  matrix on the overlapping subdomain r was created for, the result has the same type. The backend of A must support
- *  host_csr().
+namespace detail {
+/* The restriction of A to r (see submatrix()), from the entries csr = A.host_csr(). region_index is scratch with an
+ * entry -1 for every index of the overlapping subdomain; it is filled for the indices of r and reset before returning.
  */
 template <class T>
-std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const Region& r)
+std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const HostCsr<T>& csr, const Region& r, std::vector<Index>& region_index)
 {
   DDM_CHECK(A.rows() == r.subdomain_size() && A.cols() == r.subdomain_size(), "submatrix: matrix is {}x{}, but the region was created for {} indices", A.rows(), A.cols(), r.subdomain_size());
-  const auto csr = A.host_csr();
+  for (Index k = 0; k < r.size(); ++k) region_index[r.subdomain_index(k)] = k;
 
   // Calls f(row, col, value) for all entries in rows and columns of the region, in the numbering of the region
   const auto for_each_entry = [&](auto&& f) {
     for (Index k = 0; k < r.size(); ++k) {
       const auto i = r.subdomain_index(k);
       for (auto p = csr.row_ptr[i]; p < csr.row_ptr[i + 1]; ++p)
-        if (const auto c = r.region_index(csr.cols[p]); c >= 0) f(k, c, csr.values[p]);
+        if (const auto c = region_index[csr.cols[p]]; c >= 0) f(k, c, csr.values[p]);
     }
   };
 
@@ -242,6 +246,34 @@ std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const Region& r)
   auto S = A.create_like(pattern);
   for_each_entry([&](Index k, Index c, T v) { S->add_values(std::span(&k, 1), std::span(&c, 1), std::span(&v, 1)); });
   S->assemble();
+
+  for (auto i : r.indices()) region_index[i] = -1;
   return S;
+}
+} // namespace detail
+
+/** Returns the restriction of A to the region r: the rows and columns of the indices in r, numbered by r. A is a
+ *  matrix on the overlapping subdomain r was created for, the result has the same type. The backend of A must support
+ *  host_csr(). This copies all entries of A, so for many regions of the same matrix use submatrices().
+ */
+template <class T>
+std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const Region& r)
+{
+  std::vector<Index> region_index(A.rows(), -1);
+  return detail::submatrix(A, A.host_csr(), r, region_index);
+}
+
+/** Returns submatrix(A, sd.region) for every local subdomain sd in subdomains, in the same order. The entries of A are
+ *  copied once for all of them, so the cost grows with the size of A plus the sizes of the regions.
+ */
+template <class T>
+std::vector<std::shared_ptr<LocalMat<T>>> submatrices(const LocalMat<T>& A, std::span<const LocalSubdomain> subdomains)
+{
+  const auto csr = A.host_csr();
+  std::vector<Index> region_index(A.rows(), -1);
+  std::vector<std::shared_ptr<LocalMat<T>>> result;
+  result.reserve(subdomains.size());
+  for (const auto& sd : subdomains) result.push_back(detail::submatrix(A, csr, sd.region, region_index));
+  return result;
 }
 } // namespace ddm
