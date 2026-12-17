@@ -26,6 +26,7 @@ namespace ddm::examples {
  *    mpirun -np 64 ./ex2 -config "ex2.ini msgfem_ring.ini" -grid.refine 2
  *
  *  Also applies the timing options:
+ *  - timing.diagnostics: detailed setup statistics and RSS snapshots (default false)
  *  - timing.barriers: barriers between the phases of a run and of the setup of the preconditioner (see
  *                     Logger::set_phase_barriers()), so that every phase is timed from a common start (default false)
  */
@@ -41,6 +42,7 @@ inline Dune::ParameterTree read_config(int argc, char** argv)
   }
   Dune::ParameterTreeParser::readOptions(argc, argv, config);
 
+  Logger::get().set_diagnostics(config.get("timing.diagnostics", false));
   Logger::get().set_phase_barriers(config.get("timing.barriers", false));
   return config;
 }
