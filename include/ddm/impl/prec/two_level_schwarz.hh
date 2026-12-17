@@ -55,6 +55,7 @@ public:
     // apply, but is still timed as part of the setup. With phase barriers (see Logger::set_phase_barriers()), the
     // factorisation, the coarse space and the coarse correction start on all ranks at the same time.
     auto& logger = Logger::get();
+    logger.record_memory("after fine assembly");
     const MPI_Comm comm = schwarz_.get_overlap()->comm->communication_pattern().communicator();
     logger.phase_barrier(comm);
 
@@ -62,6 +63,7 @@ public:
     const bool needs_fine_solver = schwarz_.eliminates_boundary() && coarse_space_uses_fine_solver(coarse_space_type, config.sub("coarse_space"));
     if (needs_fine_solver) {
       schwarz_.setup_solvers();
+      logger.record_memory("after fine factorization");
       logger.phase_barrier(comm);
     }
     // What the coarse spaces need from the fine level, the subdomain solvers only if the coarse space uses them
@@ -82,6 +84,7 @@ public:
     else DDM_CHECK(false, "TwoLevelSchwarzPrec: unknown coarse space type {}", coarse_space_type);
     logger.endEvent(logger.registerOrGetEvent("Two-level Schwarz", "coarse space"));
     logger.set_stat("Coarse space/basis size", static_cast<double>(coarse_space_->size()));
+    logger.record_memory("after coarse space");
     logger.phase_barrier(comm);
 
     // The matrix of every block of the coarse space: the matrix on the whole overlapping index set for a single block
@@ -91,10 +94,12 @@ public:
     else
       for (const auto& A_sub : schwarz_.get_overlapping_mats()) A_blocks.push_back(&A_sub->local());
     coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), A_blocks, coarse_space_);
+    logger.record_memory("after coarse correction");
     logger.phase_barrier(comm);
 
     if (!needs_fine_solver) {
       schwarz_.setup_solvers();
+      logger.record_memory("after fine factorization");
       logger.phase_barrier(comm);
     }
     logger.endEvent(setup_event_);

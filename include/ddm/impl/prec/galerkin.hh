@@ -535,6 +535,7 @@ private:
     Logger::get().set_stat("Coarse correction/coarse dofs", static_cast<double>(n0));
     Logger::get().set_stat("Coarse correction/coarse nnz", static_cast<double>(pattern.nnz()));
     Logger::ScopedLog sl{factorize_event_};
+    Logger::DiagnosticScope scope("coarse correction");
     solver_ = create_subproblem_solver<T>(config.sub("solver"), config.sub("prec"), A0);
     d0_.emplace(A0->create_range_vector());
     x0_.emplace(A0->create_domain_vector());

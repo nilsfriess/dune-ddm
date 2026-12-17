@@ -3,6 +3,7 @@
 #include "ddm/check.hh"
 #include "ddm/coarse_space.hh"
 #include "ddm/index.hh"
+#include "ddm/logger.hh"
 #include "ddm/mat/local_mat.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
@@ -124,6 +125,7 @@ std::vector<typename CoarseSpace<T>::Block> local_bases(std::span<const LocalSub
   std::vector<typename CoarseSpace<T>::Block> blocks;
   blocks.reserve(subdomains.size());
   for (std::size_t j = 0; j < subdomains.size(); ++j) {
+    Logger::DiagnosticScope scope("coarse space", j);
     const auto& region = subdomains[j].region;
     std::shared_ptr<MultiVec<T>> basis = local_basis(j);
     DDM_CHECK(basis->rows() == region.size(), "local_bases: the basis of local subdomain {} has {} rows, but the subdomain has {} indices", j, basis->rows(), region.size());

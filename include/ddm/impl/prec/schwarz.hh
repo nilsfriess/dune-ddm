@@ -127,7 +127,10 @@ public:
     if (not solvers_.empty()) return;
     Logger::ScopedLog setup{setup_event_};
     Logger::ScopedLog factorize{factorize_event_};
-    for (Index i = 0; i < local_subdomains_; ++i) solvers_.emplace_back(create_subproblem_solver<T>(config_.sub("subdomain_solver"), config_.sub("subdomain_prec"), A_subs_[i]));
+    for (Index i = 0; i < local_subdomains_; ++i) {
+      Logger::DiagnosticScope scope("fine", i);
+      solvers_.emplace_back(create_subproblem_solver<T>(config_.sub("subdomain_solver"), config_.sub("subdomain_prec"), A_subs_[i]));
+    }
   }
 
   // True if the outermost layer is eliminated (see eliminate_boundary), i.e. the subdomain solver also computes harmonic
