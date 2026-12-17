@@ -5,7 +5,10 @@
 //  - TimedPhase times one phase of a run (e.g. the setup of the preconditioner or the solve) with barriers around it,
 //  - write_results() writes the configuration, the result of the solver and the timings of all ranks to a JSON file.
 
+#include <cmath>
+#include <ddm/check.hh>
 #include <ddm/logger.hh>
+#include <ddm/mat/mat.hh>
 #include <ddm/solver/solver.hh>
 #include <dune/common/parametertree.hh>
 #include <dune/common/parametertreeparser.hh>
@@ -26,7 +29,8 @@ namespace ddm::examples {
  *    mpirun -np 64 ./ex2 -config "ex2.ini msgfem_ring.ini" -grid.refine 2
  *
  *  Also applies the timing options:
- *  - timing.diagnostics: detailed setup statistics and RSS snapshots (default false)
+ *  - timing.diagnostics: detailed setup statistics and RSS snapshots, also the true residual in ex2, ex6 and ex9
+ *                        (default false)
  *  - timing.barriers: barriers between the phases of a run and of the setup of the preconditioner (see
  *                     Logger::set_phase_barriers()), so that every phase is timed from a common start (default false)
  */
@@ -45,6 +49,24 @@ inline Dune::ParameterTree read_config(int argc, char** argv)
   Logger::get().set_diagnostics(config.get("timing.diagnostics", false));
   Logger::get().set_phase_barriers(config.get("timing.barriers", false));
   return config;
+}
+
+// Check the correction system A d = r outside the timed solve. GMRES stops on the preconditioned residual.
+// Count each shared dof once, as in the distributed scalar product of the solver.
+template <class T>
+void check_residual(const Mat<T>& A, const Vec<T>& r, const Vec<T>& d)
+{
+  if (!Logger::get().diagnostics()) return;
+  const auto norm = [&](const Vec<T>& x) { return A.communication() ? A.communication()->norm(x) : x.two_norm(); };
+  Vec<T> residual = r;
+  A.applyscaleadd(T{-1}, d, residual);
+  const auto rhs_norm = norm(r);
+  const auto error = norm(residual);
+  const auto relative = rhs_norm > 0 ? error / rhs_norm : error;
+  DDM_CHECK(std::isfinite(relative), "Nonfinite residual of the correction system");
+  const auto name = rhs_norm > 0 ? "true relative residual" : "true absolute residual";
+  Logger::get().set_stat(std::string("Run/") + name, relative);
+  logger::info("{}: {:.6e}", name, relative);
 }
 
 /** Times a phase of a run as the event "Run"/name, from a phase barrier before it to a phase barrier after it (see

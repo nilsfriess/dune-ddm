@@ -368,6 +368,7 @@ void run(const Dune::ParameterTree& config, const Grid& grid, const Fins& fins)
     ddm::examples::TimedPhase phase("solve");
     solver->solve(r, d);
   }
+  ddm::examples::check_residual(*A, r, d);
   auto x = A->create_domain_vector();
   ddm::examples::copy(x0, x);
   x -= d;
