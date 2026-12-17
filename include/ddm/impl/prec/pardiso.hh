@@ -14,6 +14,7 @@
 #include "ddm/vec/vec.hh"
 
 #include <array>
+#include <chrono>
 #include <dune/common/parametertree.hh>
 #include <memory>
 #include <mkl_pardiso.h>
@@ -97,10 +98,31 @@ private:
 
     const MKL_INT phase = analysed_ ? 22 : 12;
     T dummy{};
+    auto& log = Logger::get();
+    logger::debug_all("{}PARDISO factorization starting: phase={} mtype={} n={} nnz={}", log.diagnostic_prefix(), phase, mtype_, n_, values_.size());
+    log.record_memory("before PARDISO");
+    const auto start = std::chrono::steady_clock::now();
     const auto error = call(phase, 1, &dummy, &dummy);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (error != 0) release(); // so the next update() starts with a fresh analysis
     DDM_CHECK(error == 0, "PARDISO: factorization (phase {}) failed with error {} (n = {}, nnz = {})", phase, error, n_, values_.size());
     analysed_ = true;
+    logger::debug_all("{}PARDISO factorization finished in {:.4f} s, perturbed pivots={}", log.diagnostic_prefix(), seconds, iparm_[13]);
+    log.diagnostic("PARDISO/factorization [s]", seconds);
+    log.diagnostic("PARDISO/dofs", n_);
+    log.diagnostic("PARDISO/input nnz", values_.size());
+    log.diagnostic("PARDISO/perturbed pivots", iparm_[13]);
+    // oneMKL reports these memory estimates (kB) at analysis, including in the combined phase 12.
+    if (phase == 12) {
+      log.diagnostic("PARDISO/symbolic peak [kB]", iparm_[14]);
+      log.diagnostic("PARDISO/symbolic permanent [kB]", iparm_[15]);
+      log.diagnostic("PARDISO/numerical [kB]", iparm_[16]);
+      if (iparm_[17] > 0) {
+        log.diagnostic("PARDISO/factor nnz", iparm_[17]);
+        logger::debug_all("{}PARDISO factor nnz={}, numerical memory={} kB", log.diagnostic_prefix(), iparm_[17], iparm_[16]);
+      }
+    }
+    log.record_memory("after PARDISO");
   }
 
   void do_info() const override
@@ -130,6 +152,7 @@ private:
     iparm_[9] = 13;                                // Perturb small pivots to 1e-13
     iparm_[10] = scale_and_match ? 1 : 0;          // Scaling
     iparm_[12] = scale_and_match ? 1 : 0;          // Weighted matching
+    if (Logger::get().diagnostics()) iparm_[17] = -1; // Request factor nnz on analysis, unless overridden below
     iparm_[20] = 1;                                // Bunch-Kaufman pivoting for symmetric indefinite matrices
     iparm_[27] = std::is_same_v<T, float> ? 1 : 0; // Precision of the matrix and vectors
     iparm_[34] = 1;                                // Zero-based indices
