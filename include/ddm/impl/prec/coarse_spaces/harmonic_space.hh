@@ -191,6 +191,13 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_saddle_point(const Dune::Parame
   const Index n_x = n_interior + std::ssize(H.boundary());
   const Index n_big = n_x + n_interior; // (n_interior + n_boundary) + n_interior  (upper block + lower block)
 
+  auto& log = Logger::get();
+  logger::debug_all("{}saddle point assembly: {} interior, {} boundary, {} unknowns", log.diagnostic_prefix(), n_interior, H.boundary().size(), n_big);
+  log.diagnostic("saddle point/interior dofs", n_interior);
+  log.diagnostic("saddle point/boundary dofs", H.boundary().size());
+  log.diagnostic("saddle point/dofs", n_big);
+  log.record_memory("before saddle point assembly");
+
   // Position of every dof in the saddle point system, -1 for the Dirichlet dofs
   std::vector<Index> map(n, -1);
   for (Index k = 0; k < n_interior; ++k) map[H.interior()[k]] = k;
@@ -239,6 +246,10 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_saddle_point(const Dune::Parame
   auto rhs = B->create_like(rhs_pattern);
   for_each_entry(b, false, [&](Index r, Index col, T v) { rhs->add_values(std::span(&r, 1), std::span(&col, 1), std::span(&v, 1)); });
   rhs->assemble();
+  logger::debug_all("{}saddle point assembled: lhs nnz={}, rhs nnz={}", log.diagnostic_prefix(), lhs_pattern.nnz(), rhs_pattern.nnz());
+  log.diagnostic("saddle point/lhs nnz", lhs_pattern.nnz());
+  log.diagnostic("saddle point/rhs nnz", rhs_pattern.nnz());
+  log.record_memory("after saddle point assembly");
 
   auto eigensolver = create_eigensolver<T>(config.sub("eigensolver"), lhs, rhs);
   eigensolver->solve();
