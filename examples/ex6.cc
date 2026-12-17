@@ -44,12 +44,10 @@
 // MS-GFEM measures the harmonic functions in the energy of the diffusion. The coarse UGGrid is distributed with ParMETIS
 // and then refined grid.refine times, so that no rank has to hold the fine grid.
 //
-// The options are read from the ini files in -config and the command line (see read_config() in run.hh). The ini files
-// in examples/ini/ document the options of the experiments: ex6.ini the problem, the fine level, the eigensolver and
-// GMRES, and the files in examples/ini/methods/ the preconditioner. With output.json, the configuration, the iteration
-// count and the timings of all ranks are written to that file, and output.vtk (default true) writes the solution.
+// With output.json, the configuration, the iteration count and the timings of all ranks are written to that file.
+// The option output.vtk (default true) writes the solution.
 //
-// Example: mpirun -np 64 ./ex6 -config "examples/ini/ex6.ini examples/ini/methods/msgfem_ring.ini"
+// Example: mpirun -np 64 ./ex6 -config examples/ini/methods/geneo.ini
 
 #include "ddm/debug/vec_sink.hh"
 #include "examples/assembly.hh"
@@ -60,7 +58,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <ddm/logger.hh>
 #include <ddm/mat/mat.hh>
 #include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
@@ -78,7 +75,6 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
-#include <exception>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -90,6 +86,8 @@
 
 namespace {
 constexpr int dim = 3;
+using Grid = Dune::UGGrid<dim>;
+
 using Point = Dune::FieldVector<double, dim>;
 
 // The coefficients of the problem, see the header
@@ -264,16 +262,18 @@ private:
   bool convection_;
 };
 
-void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, Dune::UGGrid<dim>& grid)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
   constexpr int degree = 1;
   using RF = double;
 
-  const auto gv = grid.leafGridView();
+  const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{16, 16, 16});
+  grid = Dune::StructuredGridFactory<Grid>::createCubeGrid({0., 0., 0.}, {1., 1., 1.}, cells);
+  const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
-  grid.loadBalance(part, 0);
-  grid.globalRefine(config.get("grid.refine", 0));
+  grid->loadBalance(part, 0);
+  grid->globalRefine(config.get("grid.refine", 0));
 
   // All elements, including the ghosts
   using ES = Dune::PDELab::AllEntitySet<GV>;
@@ -370,19 +370,5 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, Dune:
 
 int main(int argc, char** argv)
 {
-  // UGGrid destruction is collective. Keep the grid alive through the catch so a single failing rank can
-  // report the error and abort MPI even if the other ranks are waiting in a different collective.
-  std::unique_ptr<Dune::UGGrid<dim>> grid;
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    const auto config = ddm::examples::read_config(argc, argv);
-    const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{16, 16, 16});
-    grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createCubeGrid({0., 0., 0.}, {1., 1., 1.}, cells);
-    run(config, helper, *grid);
-    grid.reset();
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    return ddm::examples::abort_on_error(e);
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }

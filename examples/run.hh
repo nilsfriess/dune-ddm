@@ -1,23 +1,26 @@
 #pragma once
 
-// Configuration and results of the examples that are used for experiments (ex2, ex6):
-//  - read_config() reads the options from ini files and the command line,
-//  - TimedPhase times one phase of a run (e.g. the setup of the preconditioner or the solve) with barriers around it,
-//  - write_results() writes the configuration, the result of the solver and the timings of all ranks to a JSON file.
+// Shared entry point and configuration for the examples. Examples can also time individual phases with TimedPhase
+// and write the configuration, solver result and timings to JSON with write_results().
 
 #include <cmath>
 #include <ddm/check.hh>
 #include <ddm/logger.hh>
 #include <ddm/mat/mat.hh>
 #include <ddm/solver/solver.hh>
+#include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
 #include <dune/common/parametertreeparser.hh>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <iostream>
+#include <memory>
 #include <mpi.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,7 +29,7 @@ namespace ddm::examples {
  *  that a later file overrides an earlier one, then all options `-key value` on the command line, which override the
  *  files. For example
  *
- *    mpirun -np 64 ./ex2 -config "ex2.ini msgfem_ring.ini" -grid.refine 2
+ *    mpirun -np 4 ./ex2 -config "problem.ini geneo.ini" -grid.refine 2
  *
  *  Also applies the timing options:
  *  - timing.diagnostics: detailed setup statistics and RSS snapshots, also the true residual in ex2, ex6 and ex9
@@ -42,7 +45,12 @@ inline Dune::ParameterTree read_config(int argc, char** argv)
   Dune::ParameterTree config;
   if (command_line.hasKey("config")) {
     std::istringstream files(command_line["config"]);
-    for (std::string file; files >> file;) Dune::ParameterTreeParser::readINITree(file, config, true);
+    std::string file;
+    DDM_CHECK(static_cast<bool>(files >> file), "-config requires at least one INI file");
+    do {
+      DDM_CHECK(!std::filesystem::is_directory(file), "Expected an INI file, got directory '{}'", file);
+      Dune::ParameterTreeParser::readINITree(file, config, true);
+    } while (files >> file);
   }
   Dune::ParameterTreeParser::readOptions(argc, argv, config);
 
@@ -101,18 +109,46 @@ private:
   int uncaught_;
 };
 
-/** For the catch block of main(): prints the error with the rank and aborts all ranks. Returning from main() instead
- *  would hang in MPI_Finalize() (and the job until its time limit) whenever the other ranks did not throw as well.
- */
-inline int abort_on_error(const std::exception& e)
+// Report locally. The other ranks may be waiting in a different collective, including MPI_Finalize().
+inline int abort_on_error(const std::exception& e, std::string_view program = "example")
 {
   int initialized = 0;
   MPI_Initialized(&initialized);
-  int rank = 0;
-  if (initialized) MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-  std::cerr << "rank " << rank << ": " << e.what() << std::endl;
-  if (initialized) MPI_Abort(MPI_COMM_WORLD, 1);
+  int finalized = 0;
+  if (initialized) MPI_Finalized(&finalized);
+  if (initialized && !finalized) {
+    int rank = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    std::cerr << program << ": rank " << rank << ": " << e.what() << std::endl;
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
+  else std::cerr << program << ": " << e.what() << std::endl;
   return 1;
+}
+
+/** Run an example with the same configuration, reporting and error handling on every rank.
+ *  The example creates the grid directly in the supplied unique_ptr. UGGrid destruction is collective, so
+ *  the grid must stay alive until the catch block can report a failure on just one rank and abort MPI.
+ */
+template <class Grid, class Run>
+int run_example(int argc, char** argv, Run&& run)
+{
+  const std::string_view program = argv[0];
+  std::unique_ptr<Grid> grid;
+  try {
+    const auto& helper = Dune::MPIHelper::instance(argc, argv);
+    const auto config = read_config(argc, argv);
+    run(config, helper, grid);
+    grid.reset();
+    Logger::get().report(MPI_COMM_WORLD);
+    return 0;
+  }
+  catch (const std::exception& e) {
+    return abort_on_error(e, program);
+  }
+  catch (...) {
+    return abort_on_error(std::runtime_error("Unknown exception"), program);
+  }
 }
 
 namespace detail {

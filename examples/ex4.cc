@@ -20,11 +20,13 @@
 #include "ddm/vec/vec.hh"
 #include "examples/assembly.hh"
 #include "examples/pdelab_communication.hh"
+#include "examples/run.hh"
 
 #include <cmath>
 #include <complex>
 #include <dune/common/fvector.hh>
 #include <dune/common/parallel/mpihelper.hh>
+#include <dune/common/parametertree.hh>
 #include <dune/common/shared_ptr.hh>
 #include <dune/grid/io/file/vtk/subsamplingvtkwriter.hh>
 #include <dune/grid/uggrid.hh>
@@ -40,6 +42,9 @@
 #include <vector>
 
 namespace {
+constexpr int dim = 2;
+using Grid = Dune::UGGrid<dim>;
+
 // The coefficients of the equation. There are no Dirichlet conditions, so no dof is constrained.
 class ConstantParameters : public Dune::PDELab::DirichletConstraintsParameters {
 public:
@@ -106,14 +111,13 @@ public:
   {
     using Basis = typename LFSU::Traits::FiniteElementType::Traits::LocalBasisType;
     using RF = typename Basis::Traits::RangeFieldType;
-    constexpr int dim = EG::Entity::dimension;
     const auto k2v2 = (energy_ ? -1. : 1.) * params_.k * params_.k * params_.V * params_.V;
 
     const auto geo = eg.geometry();
     const auto& basis = lfsu.finiteElement().localBasis();
     std::vector<typename Basis::Traits::RangeType> phi(lfsu.size());
     std::vector<typename Basis::Traits::JacobianType> gradphihat(lfsu.size());
-    std::vector<Dune::FieldVector<RF, dim>> gradphi(lfsu.size());
+    std::vector<Dune::FieldVector<RF, EG::Entity::dimension>> gradphi(lfsu.size());
     for (const auto& ip : Dune::PDELab::quadratureRule(geo, 2 * basis.order())) {
       basis.evaluateFunction(ip.position(), phi);
       basis.evaluateJacobian(ip.position(), gradphihat);
@@ -221,12 +225,11 @@ double l2_error(const GFS& gfs, const ConstantParameters& params, const ddm::Vec
   return std::sqrt(gv.comm().sum(error));
 }
 
-void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
   // Create the grid: unit square
-  constexpr int dim = 2;
   const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{32, 32});
-  auto grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createSimplexGrid({0., 0.}, {1., 1.}, cells);
+  grid = Dune::StructuredGridFactory<Grid>::createSimplexGrid({0., 0.}, {1., 1.}, cells);
   const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
@@ -317,16 +320,5 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
 
 int main(int argc, char** argv)
 {
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    Dune::ParameterTree config;
-    Dune::ParameterTreeParser::readOptions(argc, argv, config);
-
-    run(config, helper);
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    std::cout << e.what() << "\n";
-    return 1;
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }

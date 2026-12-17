@@ -15,6 +15,7 @@
 #include "ddm/debug/vec_sink.hh"
 #include "examples/assembly.hh"
 #include "examples/pdelab_communication.hh"
+#include "examples/run.hh"
 
 #include <array>
 #include <cmath>
@@ -28,9 +29,7 @@
 #include <dune/common/fvector.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
-#include <dune/common/parametertreeparser.hh>
 #include <dune/common/shared_ptr.hh>
-#include <ddm/logger.hh>
 #include <dune/grid/io/file/vtk/subsamplingvtkwriter.hh>
 #include <dune/grid/uggrid.hh>
 #include <dune/grid/utility/parmetisgridpartitioner.hh>
@@ -39,8 +38,6 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
-#include <exception>
-#include <iostream>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -48,6 +45,9 @@
 #include <vector>
 
 namespace {
+constexpr int dim = 2;
+using Grid = Dune::UGGrid<dim>;
+
 // A channel is the rectangle (u0, u1) x (v0, v1) in the coordinates (u, v) with origin (cx, cy) whose u axis points in
 // direction angle
 struct Channel {
@@ -98,14 +98,13 @@ public:
   typename Traits::RangeFieldType g(const typename Traits::ElementType&, const typename Traits::DomainType&) const { return 0; }
 };
 
-void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
-  constexpr int dim = 2;
   constexpr int degree = 2;
   using RF = double;
 
   const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{128, 128});
-  auto grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createCubeGrid({0., 0.}, {1., 1.}, cells);
+  grid = Dune::StructuredGridFactory<Grid>::createCubeGrid({0., 0.}, {1., 1.}, cells);
   const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
@@ -193,16 +192,5 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
 
 int main(int argc, char** argv)
 {
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    Dune::ParameterTree config;
-    Dune::ParameterTreeParser::readOptions(argc, argv, config);
-
-    run(config, helper);
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    std::cout << e.what() << "\n";
-    return 1;
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }

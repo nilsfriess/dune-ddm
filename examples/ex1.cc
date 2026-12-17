@@ -5,6 +5,7 @@
 
 #include "examples/assembly.hh"
 #include "examples/pdelab_communication.hh"
+#include "examples/run.hh"
 
 #include <array>
 #include <ddm/index.hh>
@@ -16,19 +17,18 @@
 #include <dune/common/exceptions.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
-#include <dune/common/parametertreeparser.hh>
-#include <ddm/logger.hh>
 #include <dune/grid/io/file/vtk/vtkwriter.hh>
 #include <dune/grid/uggrid.hh>
 #include <dune/grid/utility/parmetisgridpartitioner.hh>
 #include <dune/grid/utility/structuredgridfactory.hh>
 #include <dune/pdelab.hh>
-#include <exception>
-#include <iostream>
 #include <memory>
 #include <vector>
 
 namespace {
+constexpr int dim = 3;
+using Grid = Dune::UGGrid<dim>;
+
 // Parameters for Steel
 constexpr double youngs_modulus = 210e9; // Pa
 constexpr double poisson_ratio = 0.3;    // non-dim.
@@ -59,12 +59,10 @@ public:
   RF mu(const typename Traits::ElementType&, const typename Traits::DomainType&) const { return youngs_modulus / (2 * (1 + poisson_ratio)); }
 };
 
-void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
-  constexpr int dim = 3;
-
   const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{4, 4, 40});
-  auto grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createSimplexGrid({0., 0., 0.}, {width, width, length}, cells);
+  grid = Dune::StructuredGridFactory<Grid>::createSimplexGrid({0., 0., 0.}, {width, width, length}, cells);
   const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
@@ -124,16 +122,5 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
 
 int main(int argc, char** argv)
 {
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    Dune::ParameterTree config;
-    Dune::ParameterTreeParser::readOptions(argc, argv, config);
-
-    run(config, helper);
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    std::cout << e.what() << "\n";
-    return 1;
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }

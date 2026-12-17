@@ -21,13 +21,10 @@
 // are no constrained dofs. The matrix of the diffusion-only problem is assembled with a second grid operator and
 // attached to the matrix (see Mat::attach_symmetric_matrix()).
 //
-// The options are read from the ini files in -config and the command line, see read_config() in run.hh. The ini files
-// in examples/ini/ document the options of the experiments: ex2.ini the problem, the fine level, the eigensolver and
-// GMRES, and the files in examples/ini/methods/ the preconditioner (one-level RAS, or two-level with a coarse space).
 // With output.json, the configuration, the iteration count and the timings of all ranks are written to that file.
 //
 // Example: mpirun -np 4 ./ex2 -grid.cells "128 128" -prec.type tlschwarz -prec.coarse_space_type nicolaides
-//          mpirun -np 16 ./ex2 -config "examples/ini/ex2.ini examples/ini/methods/msgfem_ring.ini"
+//          mpirun -np 16 ./ex2 -config examples/ini/methods/geneo.ini
 
 #include "ddm/debug/vec_sink.hh"
 #include "examples/assembly.hh"
@@ -48,9 +45,7 @@
 #include <dune/common/fvector.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
-#include <dune/common/parametertreeparser.hh>
 #include <dune/common/shared_ptr.hh>
-#include <ddm/logger.hh>
 #include <dune/grid/io/file/vtk/subsamplingvtkwriter.hh>
 #include <dune/grid/uggrid.hh>
 #include <dune/grid/utility/parmetisgridpartitioner.hh>
@@ -59,7 +54,6 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
-#include <exception>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -70,6 +64,7 @@
 
 namespace {
 constexpr int dim = 2;
+using Grid = Dune::UGGrid<dim>;
 
 // The diffusion coefficient, see the header
 struct Coefficient {
@@ -162,16 +157,18 @@ private:
   const Coefficient& kappa_;
 };
 
-void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, Dune::UGGrid<dim>& grid)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
   constexpr int degree = 1;
   using RF = double;
 
-  const auto gv = grid.leafGridView();
+  const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{128, 128});
+  grid = Dune::StructuredGridFactory<Grid>::createCubeGrid({0., 0.}, {1., 1.}, cells);
+  const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
-  grid.loadBalance(part, 0);
-  grid.globalRefine(config.get("grid.refine", 0));
+  grid->loadBalance(part, 0);
+  grid->globalRefine(config.get("grid.refine", 0));
 
   // All elements, including the ghosts
   using ES = Dune::PDELab::AllEntitySet<GV>;
@@ -265,19 +262,5 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, Dune:
 
 int main(int argc, char** argv)
 {
-  // UGGrid destruction is collective. Keep the grid alive through the catch so a single failing rank can
-  // report the error and abort MPI even if the other ranks are waiting in a different collective.
-  std::unique_ptr<Dune::UGGrid<dim>> grid;
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    const auto config = ddm::examples::read_config(argc, argv);
-    const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{128, 128});
-    grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createCubeGrid({0., 0.}, {1., 1.}, cells);
-    run(config, helper, *grid);
-    grid.reset();
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    return ddm::examples::abort_on_error(e);
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }
