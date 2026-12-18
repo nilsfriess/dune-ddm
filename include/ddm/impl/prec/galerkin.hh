@@ -40,7 +40,6 @@ struct CoarseRows {
     std::shared_ptr<MultiVec<T>> values; ///< the entries, values->cols() == cols.size()
   };
 
-  Index first_row;              ///< global number of the first row, the row blocks follow each other from there
   std::vector<RowBlock> blocks; ///< one per block of the coarse space
 };
 
@@ -53,7 +52,7 @@ template <class T>
 struct NeighbourRows {
   Index m;                           ///< number of basis vectors of the neighbour
   Index global_offset;               ///< global number of the neighbour's first basis vector
-  std::vector<Index> indices;        ///< the shared indices, in our numbering
+  std::vector<Index> indices;        ///< the shared indices, in our numbering (the neighbour's recv_idx in the reduction indices of the overlap communication)
   std::unique_ptr<MultiVec<T>> rows; ///< row k holds the neighbour's basis vectors at indices[k]
 };
 
@@ -90,7 +89,7 @@ void find_common(const typename CoarseSpace<T>::Block& a, const typename CoarseS
 {
   rows_a.clear();
   rows_b.clear();
-  if (a.covers_all() || b.covers_all()) { // then a and b are the same block, the only one
+  if (a.covers_all() || b.covers_all()) { // such a block is the only one (see CoarseSpace::check()), so a and b are both that block
     rows_a.resize(a.vectors->rows());
     std::iota(rows_a.begin(), rows_a.end(), Index{0});
     rows_b = rows_a;
@@ -123,6 +122,10 @@ template <class T>
 std::unique_ptr<MultiVec<T>> basis_rows(const CoarseSpace<T>& cs, std::span<const Index> idx)
 {
   auto result = cs.blocks[0].vectors->create_multivector(std::ssize(idx), cs.size());
+  if (cs.blocks[0].covers_all()) { // the only block, its rows are the rows of the basis
+    cs.blocks[0].vectors->pack_rows(idx, *result);
+    return result;
+  }
   std::vector<Index> block_rows;
   std::vector<Index> positions;
   Index first_col = 0;
@@ -171,7 +174,7 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
   result.global_offset = mine.global_offset;
   std::map<int, std::unique_ptr<MultiVec<T>>> send;
   for (const auto& [peer, indices] : shared) {
-    const std::vector<Index> send_idx(indices.send_idx.begin(), indices.send_idx.end());
+    const std::vector<Index> send_idx(indices.send_idx.begin(), indices.send_idx.end()); // send_idx holds int, basis_rows() takes Index
     send[peer] = basis_rows(cs, send_idx);
 
     auto& nb = result.peers[peer];
@@ -237,7 +240,6 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
   };
 
   CoarseRows<T> rows;
-  rows.first_row = neighbours.global_offset;
   for (std::size_t j = 0; j < cs.blocks.size(); ++j) {
     const auto& W = *cs.blocks[j].vectors;
     const auto& A_j = *A_blocks[j];
@@ -304,7 +306,7 @@ public:
     DDM_CHECK(cs_->overlap->n_original == this->mat()->rows(), "coarse correction: the coarse space was built for {} indices, but the matrix has {} rows", cs_->overlap->n_original,
               this->mat()->rows());
 
-    const auto& V0 = *cs_->blocks[0].vectors;
+    const auto& V0 = *cs_->blocks[0].vectors; // only used to create vectors with the backend of the basis
     const auto n_ovlp = static_cast<Index>(cs_->overlap->layer.size());
     d_.emplace(create_vector(V0, n_ovlp));
     x_.emplace(create_vector(V0, n_ovlp));
@@ -339,13 +341,13 @@ public:
       for (Index i = 0; i < n_save; ++i) {
         v.zero();
         if (debug_rank == this->mat()->communication()->rank()) {
-          // Basis vector i is column c of block b
+          // Basis vector i is column col of block b
           std::size_t b = 0;
-          Index c = i;
-          for (; c >= cs_->blocks[b].vectors->cols(); ++b) c -= cs_->blocks[b].vectors->cols();
+          Index col = i;
+          for (; col >= cs_->blocks[b].vectors->cols(); ++b) col -= cs_->blocks[b].vectors->cols();
           const auto& block = cs_->blocks[b];
-          if (block.covers_all()) v = column(*block.vectors, c);
-          else v.multivec().unpack_rows(*block.vectors->columns(c, 1), block.indices, 0);
+          if (block.covers_all()) v = column(*block.vectors, col);
+          else v.multivec().unpack_rows(*block.vectors->columns(col, 1), block.indices, 0);
         }
         cs_->overlap->comm->reduce(v);
         v_novlp.copy_n_from(v, v_novlp.size());
