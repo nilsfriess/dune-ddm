@@ -115,22 +115,6 @@ public:
       }
       DDM_ASSERT(v == values.size(), "NeumannAssembler: peer {} sent {} values, but its blocks need {}", peer, values.size(), v);
     }
-
-    // Sort the blocks by their smallest dof (counting sort), so that matrix() only looks at the blocks that start in the
-    // region instead of all blocks
-    const auto n_blocks = element_blocks->size() + received_.size();
-    const auto min_dof = [&](std::size_t id) {
-      const auto block = block_dofs(id);
-      return block.empty() ? Index{-1} : *std::ranges::min_element(block);
-    };
-    by_min_dof_offsets_.assign(ovlp_->layer.size() + 1, 0);
-    for (std::size_t id = 0; id < n_blocks; ++id)
-      if (const auto i = min_dof(id); i >= 0) ++by_min_dof_offsets_[i + 1];
-    std::partial_sum(by_min_dof_offsets_.begin(), by_min_dof_offsets_.end(), by_min_dof_offsets_.begin());
-    by_min_dof_.resize(by_min_dof_offsets_.back());
-    auto next = by_min_dof_offsets_;
-    for (std::size_t id = 0; id < n_blocks; ++id)
-      if (const auto i = min_dof(id); i >= 0) by_min_dof_[next[i]++] = id;
   }
 
   /** @brief Get the Neumann matrix on a region of our overlapping subdomain
@@ -148,43 +132,53 @@ public:
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Neumann", "matrix")};
     DDM_CHECK(region.subdomain_size() == std::ssize(ovlp_->layer), "NeumannAssembler: the region was created for {} indices, but the overlap has {}", region.subdomain_size(), ovlp_->layer.size());
 
-    // Calls f(dofs, values) for every block (ours and the received ones) with all dofs in the region, with its dofs
-    // in the numbering of the region. Our blocks only contain original indices, which have the same number in the
-    // overlapping index set, so both kinds of blocks are numbered by the overlapping index set. A block inside of the
-    // region starts in the region, so only the blocks whose smallest dof is in the region are checked.
-    std::vector<Index> dofs;
+    // Calls f(dofs, values) for every block (ours and the received ones) with all dofs in the region, with its dofs in
+    // the numbering of the region. In the whole subdomain, these are all blocks, and the region numbers its indices like
+    // the subdomain. Otherwise, only the blocks anchored in the region can lie inside of it, see blocks_with_anchor().
+    std::vector<Index> region_dofs;
     const auto for_each_block_in_region = [&](auto&& f) {
+      if (region.is_subdomain()) {
+        for (std::size_t block = 0; block < n_blocks(); ++block) f(block_dofs(block), block_values(block));
+        return;
+      }
+
       for (auto i : region.indices()) {
-        for (auto p = by_min_dof_offsets_[i]; p < by_min_dof_offsets_[i + 1]; ++p) {
-          const auto id = by_min_dof_[p];
-          dofs.clear();
+        for (auto block : blocks_with_anchor(i)) {
+          // Translate the dofs to the region's numbering, skip the block if one is outside
+          region_dofs.clear();
           bool inside = true;
-          for (auto d : block_dofs(id)) {
+          for (auto d : block_dofs(block)) {
             const auto k = region.region_index(d);
             inside = inside && k >= 0;
             if (!inside) break;
-            dofs.push_back(k);
+            region_dofs.push_back(k);
           }
-          if (inside) f(std::span<const Index>(dofs), block_values(id));
+          if (!inside) continue;
+
+          f(std::span<const Index>(region_dofs), block_values(block));
         }
       }
     };
 
     Pattern pattern(region.size(), region.size());
-    for_each_block_in_region([&](std::span<const Index> block_dofs, std::span<const T>) {
-      for (auto i : block_dofs)
-        for (auto j : block_dofs) pattern.add(i, j);
+    for_each_block_in_region([&](auto dofs, auto /*values*/) {
+      for (auto i : dofs)
+        for (auto j : dofs) pattern.add(i, j);
     });
     pattern.finalize();
 
     auto N = create_local_mat_like<T>(config, pattern, A_->local());
-    for_each_block_in_region([&](std::span<const Index> block_dofs, std::span<const T> values) { N->add_values(block_dofs, block_dofs, values); });
+    for_each_block_in_region([&](auto dofs, auto values) { N->add_values(dofs, dofs, values); });
     N->assemble();
     return N;
   }
 
 private:
-  // Block id: our blocks are 0, ..., n - 1 (n = A_->element_blocks()->size()), the received ones n, n + 1, ...
+  // Block id: our blocks are 0, ..., n - 1 (n = A_->element_blocks()->size()), the received ones n, n + 1, ... Both kinds
+  // are numbered by the overlapping index set: our blocks only contain original indices, which have the same number in
+  // the overlapping index set.
+  std::size_t n_blocks() const { return A_->element_blocks()->size() + received_.size(); }
+
   std::span<const Index> block_dofs(std::size_t id) const
   {
     const auto* own = A_->element_blocks();
@@ -197,12 +191,45 @@ private:
     return id < own->size() ? own->values(id) : received_.values(id - own->size());
   }
 
+  // The ids of the blocks whose anchor is `anchor`. The anchor of a block is its first dof: a block can only lie in a
+  // region if its anchor does. Builds the lists on the first call.
+  std::span<const std::size_t> blocks_with_anchor(Index anchor) const
+  {
+    if (block_anchor_offsets_.empty()) build_block_anchor_lists();
+
+    const auto first = static_cast<std::size_t>(block_anchor_offsets_[anchor]);
+    const auto last = static_cast<std::size_t>(block_anchor_offsets_[anchor + 1]);
+    return std::span<const std::size_t>(block_anchors_).subspan(first, last - first);
+  }
+
+  // Fills block_anchors_ and block_anchor_offsets_: counts the blocks of every anchor, then puts each block id into the
+  // range of its anchor
+  void build_block_anchor_lists() const
+  {
+    std::vector<Index> block_anchor_counters(ovlp_->layer.size(), 0);
+    for (std::size_t block = 0; block < n_blocks(); ++block) {
+      auto anchor_dof = block_dofs(block)[0];
+      block_anchor_counters[anchor_dof]++;
+    }
+
+    block_anchor_offsets_.assign(block_anchor_counters.size() + 1, 0);
+    std::inclusive_scan(block_anchor_counters.begin(), block_anchor_counters.end(), block_anchor_offsets_.begin() + 1);
+    block_anchors_.resize(block_anchor_offsets_.back());
+    std::fill(block_anchor_counters.begin(), block_anchor_counters.end(), 0);
+    for (std::size_t block = 0; block < n_blocks(); ++block) {
+      auto anchor_dof = block_dofs(block)[0];
+      block_anchors_[block_anchor_offsets_[anchor_dof] + block_anchor_counters[anchor_dof]] = block;
+      block_anchor_counters[anchor_dof]++;
+    }
+  }
+
   std::shared_ptr<const Mat<T>> A_; ///< the matrix whose element blocks the Neumann matrices are built from
   std::shared_ptr<const Overlap> ovlp_;
   ElementBlocks<T> received_; ///< the neighbours' blocks inside of our overlapping subdomain, numbered by the overlapping index set
-  /// The ids of all non-empty blocks (see block_dofs()), sorted by their smallest dof i: those of dof i are at
-  /// [by_min_dof_offsets_[i], by_min_dof_offsets_[i + 1])
-  std::vector<std::size_t> by_min_dof_;
-  std::vector<Index> by_min_dof_offsets_;
+  /// The block ids grouped by their anchor (see blocks_with_anchor()): those with anchor i are at
+  /// block_anchors_[block_anchor_offsets_[i], block_anchor_offsets_[i + 1]). They are mutable because the first call of
+  /// matrix() for a region that is not the whole subdomain builds them, so matrix() must not be called concurrently.
+  mutable std::vector<std::size_t> block_anchors_;
+  mutable std::vector<Index> block_anchor_offsets_;
 };
 } // namespace ddm
