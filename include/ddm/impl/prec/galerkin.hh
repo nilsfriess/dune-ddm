@@ -327,14 +327,18 @@ public:
 
     setup_coarse_problem(config, detail::coarse_matrix_rows(A_blocks, *cs_));
 
-    // Visualise the basis vectors if the user has installed a vector sink
+    // Visualise the basis vectors of the debug rank if the user has installed a vector sink. Every vector takes a
+    // reduction over all ranks, so all ranks loop over the number of vectors of the debug rank
     auto save_vectors = config.get("save_vectors", -1);
     if (save_vectors > 0 and debug::has_vec_sink<T>()) {
+      const int debug_rank = debug::vec_sink_debug_rank<T>();
+      Index n_save = std::min<Index>(cs_->size(), save_vectors);
+      MPI_Bcast(&n_save, 1, Dune::MPITraits<Index>::getType(), debug_rank, this->mat()->communication()->communication_pattern().communicator());
       auto v = create_vector(V0, n_ovlp);
       auto v_novlp = this->mat()->create_domain_vector();
-      for (Index i = 0; i < std::min<Index>(cs_->size(), save_vectors); ++i) {
+      for (Index i = 0; i < n_save; ++i) {
         v.zero();
-        if (debug::vec_sink_debug_rank<T>() == this->mat()->communication()->rank()) {
+        if (debug_rank == this->mat()->communication()->rank()) {
           // Basis vector i is column c of block b
           std::size_t b = 0;
           Index c = i;

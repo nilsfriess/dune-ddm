@@ -5,6 +5,7 @@
 #include "ddm/coarse_space.hh"
 #include "ddm/communication.hh"
 #include "ddm/communication_nodes.hh"
+#include "ddm/debug/vec_sink.hh"
 #include "ddm/impl/prec/coarse_spaces/geneo.hh"
 #include "ddm/impl/prec/coarse_spaces/msgfem.hh"
 #include "ddm/impl/prec/coarse_spaces/nicolaides.hh"
@@ -28,6 +29,7 @@
 #include <memory>
 #include <mpi.h>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -386,7 +388,8 @@ std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpaceCase& c
 }
 
 // The coarse correction Q = R0^T A0^{-1} R0 for the coarse space cs, set up as in TwoLevelSchwarzPrec. Collective
-std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A, std::shared_ptr<const CoarseSpace<double>> cs)
+std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A, std::shared_ptr<const CoarseSpace<double>> cs,
+                                                            const Dune::ParameterTree& config = {})
 {
   // The matrix of every block: the matrix on the whole overlapping index set for a single block that covers all
   // indices, otherwise the matrix of the block's local subdomain
@@ -394,7 +397,7 @@ std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<doub
   if (cs->blocks.size() == 1 && cs->blocks[0].covers_all()) A_blocks.push_back(fine.A_full.get());
   else
     for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
-  return std::make_unique<CoarseCorrection<double>>(Dune::ParameterTree{}, std::move(A), A_blocks, std::move(cs));
+  return std::make_unique<CoarseCorrection<double>>(config, std::move(A), A_blocks, std::move(cs));
 }
 
 // The basis vectors of cs (which has several blocks) in a single block that covers the whole overlapping index set
@@ -470,6 +473,31 @@ TestSuite test_coarse_correction(const FineLevel<double>& fine, const Laplacian&
   }
   return t;
 }
+/* Checks that the coarse correction passes the basis vectors of the debug rank to the vector sink (save_vectors). This
+ * is collective, so all ranks must take part as often as the debug rank has vectors, also if they have fewer or more.
+ * Rank 1 has three local subdomains and the others one, so with Nicolaides rank 1 has three basis vectors and the
+ * others one. Needs at least two ranks.
+ */
+TestSuite test_save_vectors(const Laplacian& L)
+{
+  TestSuite t("save basis vectors");
+  const auto prec = schwarz(L.A, 1, mpi_rank() == 1 ? 3 : 1);
+  const auto fine = fine_level(*prec);
+  const auto cs = nicolaides_coarse_space<double>(fine, *L.A);
+  Dune::ParameterTree config;
+  config["save_vectors"] = "3";
+  for (int debug_rank : {0, 1}) {
+    int saved = 0;
+    {
+      const debug::VecSink<double> sink(debug_rank, [&](std::string_view, const Vec<double>&) { ++saved; });
+      coarse_correction(fine, L.A, cs, config);
+    }
+    const int expected = debug_rank == 1 ? 3 : 1;
+    t.check(saved == expected, std::format("rank {}: {} basis vectors of debug rank {} saved, expected {}", mpi_rank(), saved, debug_rank, expected));
+  }
+  return t;
+}
+
 /* Checks that the basis vectors of an MS-GFEM or ring coarse space are A-harmonic inside of their local subdomain. A
  * basis vector of block j is w = D_j v, with v harmonic at the rows of local subdomain j that are not Dirichlet rows:
  * (A_j v)_i = 0. At the rows i where D_j is 1 at i and at all its neighbours, w = v on the whole row, so (A_j w)_i = 0
@@ -539,5 +567,6 @@ int main(int argc, char** argv)
         if (c.harmonic()) t.subTest(test_harmonic(fine, *L.A, c, *cs, overlap, local_subdomains));
       }
     }
+  if (size >= 2) t.subTest(test_save_vectors(L));
   return t.exit();
 }
