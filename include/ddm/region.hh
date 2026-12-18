@@ -18,9 +18,6 @@ namespace ddm {
 /** A part of the overlapping subdomain of an Overlap, e.g. a ring along its boundary. Matrices and vectors on a region
  *  are numbered by the region: region index r is the subdomain index subdomain_index(r). The region indices are in the
  *  same order as their subdomain indices.
- *
- *  A region only stores its own indices, not a map of the whole overlapping subdomain, so the memory of a region grows
- *  with its own size. A rank can therefore have many regions, e.g. many local subdomains.
  */
 class Region {
 public:
