@@ -41,27 +41,27 @@ void project_rows(const HarmonicSpace<T>& H, const Region& r, MultiVec<T>& V)
 }
 
 /* The from_ring extension of ring_coarse_space(), with layer the layers of the ring (see ring_layers()): keeps the
- * values of the columns of V (on the overlapping subdomain) on layers 0 and 1 and replaces them everywhere else, i.e.
- * on layer 2 and further inside, by the A_ovlp-harmonic extension of their values on layer 1. dirichlet are the
- * Dirichlet dofs, sorted.
+ * values of the columns of V (on the overlapping subdomain) on ring_overlap and ring_first and replaces them everywhere
+ * else, i.e. on ring_inner_boundary and further inside, by the A_ovlp-harmonic extension of their values on
+ * ring_first. dirichlet are the Dirichlet dofs, sorted.
  */
 template <class T>
 void extend_from_ring(const Dune::ParameterTree& config, std::span<const int> layer, const LocalMat<T>& A_ovlp, std::span<const Index> dirichlet, MultiVec<T>& V)
 {
-  // The region of the extension: all indices where the partition of unity is 1, i.e. all but layer 0. Its rows from
-  // layer 2 on are complete: their neighbours are not in layer 0.
+  // The region of the extension: all indices where the partition of unity is 1, i.e. all but ring_overlap. Its rows
+  // from ring_inner_boundary on are complete: their neighbours are not in ring_overlap.
   std::vector<Index> indices;
   for (Index i = 0; i < std::ssize(layer); ++i)
-    if (layer[i] != 0) indices.push_back(i);
+    if (layer[i] != ring_overlap) indices.push_back(i);
   const auto region = Region::from_indices(std::ssize(layer), std::move(indices));
 
-  // Its boundary is layer 1, without the Dirichlet dofs
+  // Its boundary is ring_first, without the Dirichlet dofs
   auto region_dirichlet = region.region_indices(dirichlet);
   std::vector<bool> is_dirichlet(region.size(), false);
   for (auto k : region_dirichlet) is_dirichlet[k] = true;
   std::vector<Index> boundary;
   for (Index k = 0; k < region.size(); ++k)
-    if (layer[region.subdomain_index(k)] == 1 && !is_dirichlet[k]) boundary.push_back(k);
+    if (layer[region.subdomain_index(k)] == ring_first && !is_dirichlet[k]) boundary.push_back(k);
 
   // Nothing to extend to if the region has no interior dofs, e.g. if the ring covers the whole subdomain
   if (std::ssize(boundary) + std::ssize(region_dirichlet) == region.size()) return;
@@ -135,7 +135,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
     // The layers of the ring on the local subdomain, see detail::ring_layers(). The ring is numbered by the local
     // subdomain, the Neumann matrix needs it as a region of the overlapping subdomain of the rank
     const auto ring_layer = detail::ring_layers(pou, A_sub->local().pattern());
-    const auto ring = detail::ring_region(ring_layer, 2);
+    const auto ring = detail::ring_region(ring_layer, detail::RingRegion::ring);
     const auto ring_in_overlap = subdomain.region.to_subdomain(ring);
     if (debug::has_vec_sink<T>()) all_rings.insert(all_rings.end(), ring_in_overlap.indices().begin(), ring_in_overlap.indices().end());
 
@@ -148,7 +148,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
       auto ring_pou_view = ring_pou.host_view(write);
       for (Index k = 0; k < ring.size(); ++k) {
         const auto i = ring.subdomain_index(k);
-        ring_pou_view[k] = ring_layer[i] == 2 ? T{0} : pou_view[i];
+        ring_pou_view[k] = ring_layer[i] == detail::ring_inner_boundary ? T{0} : pou_view[i];
       }
     }
     auto rhs = lhs->clone();
@@ -174,7 +174,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
       std::vector<Index> boundary;
       for (Index k = 0; k < ring.size(); ++k) {
         const auto i = ring.subdomain_index(k);
-        if ((subdomain.layer[i] == fine.overlap->layers || ring_layer[i] == 2) && !is_dirichlet[k]) boundary.push_back(k);
+        if ((subdomain.layer[i] == fine.overlap->layers || ring_layer[i] == detail::ring_inner_boundary) && !is_dirichlet[k]) boundary.push_back(k);
       }
 
       auto A_ring = submatrix(A_sub->local(), ring);

@@ -90,7 +90,7 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
     else {
       // The overlap where D is not 1, it contains the outermost layer. It is numbered by the local subdomain, the Neumann
       // matrix needs it as a region of the overlapping subdomain of the rank
-      const auto ring = detail::ring_region(detail::ring_layers(pou, A_sub->local().pattern()), 0);
+      const auto ring = detail::ring_region(detail::ring_layers(pou, A_sub->local().pattern()), detail::RingRegion::overlap);
       Logger::get().set_stat("Coarse space/ring dofs", static_cast<double>(ring.size()));
 
       auto A_ring = na.matrix(Dune::ParameterTree{}, subdomain.region.to_subdomain(ring));

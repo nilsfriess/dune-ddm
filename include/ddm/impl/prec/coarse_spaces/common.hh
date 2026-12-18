@@ -58,14 +58,18 @@ std::vector<Index> overlapping_dirichlet_dofs(const Mat<T>& A, const LocalMat<T>
   return dirichlet;
 }
 
-/* The layers of the ring of ring_coarse_space(), for every index of the overlapping subdomain:
- *   0: the overlap, where the partition of unity D is not 1 (this includes the outermost layer, where D is 0)
- *   1: the indices where D is 1 with a neighbour in layer 0
- *   2: the indices where D is 1 with a neighbour in layer 1, but none in layer 0 (the inner boundary of the ring)
- *  -1: all other indices, further inside of the subdomain
+// The layers of the ring of ring_coarse_space(), see ring_layers()
+enum RingLayer : int {
+  ring_inside = -1,        ///< further inside of the subdomain, not in the ring
+  ring_overlap = 0,        ///< the overlap, where the partition of unity D is not 1 (this includes the outermost layer, where D is 0)
+  ring_first = 1,          ///< where D is 1, with a neighbour in ring_overlap
+  ring_inner_boundary = 2, ///< where D is 1, with a neighbour in ring_first but none in ring_overlap (the inner boundary of the ring)
+};
+
+/* The layer of the ring of ring_coarse_space() (see RingLayer) for every index of the overlapping subdomain.
  * Neighbours are taken in graph, a graph on the overlapping index set (e.g. the pattern of the overlapping matrix). For
- * continuous elements with the dofs on the vertices, layers 1 and 2 are the vertices of the first layer of elements
- * where D is 1.
+ * continuous elements with the dofs on the vertices, ring_first and ring_inner_boundary are the vertices of the first
+ * layer of elements where D is 1.
  */
 template <class T>
 std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
@@ -74,21 +78,21 @@ std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
   DDM_CHECK(graph.rows() == n && graph.cols() == n, "ring_layers: graph is {}x{}, but the partition of unity has size {}", graph.rows(), graph.cols(), n);
 
   // Breadth-first search for two steps, starting from the indices where D is not 1
-  std::vector<int> layer(n, -1);
+  std::vector<int> layer(n, ring_inside);
   std::vector<Index> frontier;
   {
     const auto pou_view = pou.host_view(read);
     for (Index i = 0; i < n; ++i)
       if (pou_view[i] != T{1}) {
-        layer[i] = 0;
+        layer[i] = ring_overlap;
         frontier.push_back(i);
       }
   }
-  for (int l = 1; l <= 2; ++l) {
+  for (int l = ring_first; l <= ring_inner_boundary; ++l) {
     std::vector<Index> next;
     for (auto i : frontier)
       for (auto j : graph.row(i))
-        if (layer[j] < 0) {
+        if (layer[j] == ring_inside) {
           layer[j] = l;
           next.push_back(static_cast<Index>(j));
         }
@@ -97,15 +101,19 @@ std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
   return layer;
 }
 
-/* The region of the indices with ring layer 0 to max_layer (see ring_layers()). max_layer = 0 gives the overlap, where
- * D is not 1 (the ring of msgfem_coarse_space() with inner_product ring), max_layer = 2 the ring of
- * ring_coarse_space().
- */
-inline Region ring_region(std::span<const int> ring_layer, int max_layer)
+// The parts of the ring that ring_region() returns
+enum class RingRegion {
+  overlap, ///< ring_overlap, where D is not 1: the ring of msgfem_coarse_space() with inner_product ring
+  ring,    ///< ring_overlap to ring_inner_boundary: the ring of ring_coarse_space()
+};
+
+// The region of the indices in the part `part` of the ring, with ring_layer from ring_layers()
+inline Region ring_region(std::span<const int> ring_layer, RingRegion part)
 {
+  const int max_layer = part == RingRegion::overlap ? ring_overlap : ring_inner_boundary;
   std::vector<Index> indices;
   for (Index i = 0; i < std::ssize(ring_layer); ++i)
-    if (ring_layer[i] >= 0 && ring_layer[i] <= max_layer) indices.push_back(i);
+    if (ring_layer[i] != ring_inside && ring_layer[i] <= max_layer) indices.push_back(i);
   return Region::from_indices(std::ssize(ring_layer), std::move(indices));
 }
 
@@ -129,7 +137,7 @@ std::vector<typename CoarseSpace<T>::Block> local_bases(std::span<const LocalSub
     const auto& region = subdomains[j].region;
     std::shared_ptr<MultiVec<T>> basis = local_basis(j);
     DDM_CHECK(basis->rows() == region.size(), "local_bases: the basis of local subdomain {} has {} rows, but the subdomain has {} indices", j, basis->rows(), region.size());
-    if (subdomains.size() == 1 && region.is_subdomain()) blocks.push_back({{}, std::move(basis)});
+    if (region.is_subdomain()) blocks.push_back({{}, std::move(basis)}); // the only local subdomain
     else blocks.push_back({{region.indices().begin(), region.indices().end()}, std::move(basis)});
   }
   return blocks;
