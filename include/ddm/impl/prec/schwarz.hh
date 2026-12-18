@@ -160,30 +160,22 @@ private:
     setup_solvers(); // before the apply event starts, so a deferred setup is not counted as apply time
     Logger::ScopedLog sl{apply_event_};
 
-    // r is consistent, so the owners of the overlap indices have the right values
+    // The overlapping index set starts with the original indices, numbered as in r, so the first n_original entries of
+    // d_full_ are r. The broadcast fills in the other indices: r is consistent, so their owners have the right values
     d_full_->copy_n_from(r, ovlp_->n_original);
     ovlp_->comm->broadcast(*d_full_);
-    x_full_->zero();
 
     if (local_subdomains_ == 1) {
       // A single local subdomain is the whole overlapping subdomain, so the solve works on d_full_ and x_full_ directly
-      if (eliminate_boundary_) boundary_masks_[0].pointwise_mult(*d_full_, *d_full_);
-      Logger::get().startEvent(solve_event_);
-      solvers_[0]->solve(*d_full_, *x_full_);
-      Logger::get().endEvent(solve_event_);
-      if (restricted_) pous_[0]->pointwise_mult(*x_full_, *x_full_);
+      solve_local(0, *d_full_, *x_full_);
     }
     else {
       // Restrict the defect to each local subdomain, solve there and add up the corrections in x_full_
+      x_full_->zero();
       for (std::size_t j = 0; j < solvers_.size(); ++j) {
         const auto indices = subdomains_[j].region.indices();
         d_full_->multivec().pack_rows(indices, ds_[j].multivec());
-        if (eliminate_boundary_) boundary_masks_[j].pointwise_mult(ds_[j], ds_[j]);
-        xs_[j].zero();
-        Logger::get().startEvent(solve_event_);
-        solvers_[j]->solve(ds_[j], xs_[j]);
-        Logger::get().endEvent(solve_event_);
-        if (restricted_) pous_[j]->pointwise_mult(xs_[j], xs_[j]);
+        solve_local(j, ds_[j], xs_[j]);
         x_full_->multivec().add_rows(xs_[j].multivec(), indices);
       }
     }
@@ -191,6 +183,19 @@ private:
     // Sums the subdomain corrections over all subdomains containing an index, which makes the result consistent
     ovlp_->comm->reduce(*x_full_);
     z.copy_n_from(*x_full_, ovlp_->n_original);
+  }
+
+  // The correction x of local subdomain j for its defect d: zeroes d on the eliminated layer, solves with a zero initial
+  // guess, and multiplies by the partition of unity for the restricted variant. Not collective
+  void solve_local(std::size_t j, Vec<T>& d, Vec<T>& x)
+  {
+    if (eliminate_boundary_) boundary_masks_[j].pointwise_mult(d, d);
+    x.zero();
+    {
+      Logger::ScopedLog sl{solve_event_};
+      solvers_[j]->solve(d, x);
+    }
+    if (restricted_) pous_[j]->pointwise_mult(x, x);
   }
 
   // Collective. The overlapping index set is kept, the subdomain matrix is rebuilt and its solver is set up again (with
@@ -224,6 +229,14 @@ private:
     }
   }
 
+  /* Sets up the local subdomains and their matrices:
+   * 1. A_full, the matrix on the overlapping index set of the rank (see overlapping_matrix()).
+   * 2. The local subdomains, by partitioning the graph of A_full (see partition_matrix_with_overlap()). Only on the
+   *    first call, they only depend on the pattern.
+   * 3. The matrix of every local subdomain, extracted from A_full (see submatrices()), with the outermost layer
+   *    eliminated, and the partitions of unity on the local subdomains.
+   * Collective.
+   */
   void setup_subdomains()
   {
     auto A_full = overlapping_matrix(config_.sub("subdomain_mat"), *this->mat(), *ovlp_);
@@ -236,8 +249,9 @@ private:
     xs_.clear();
     pous_.clear();
     solvers_.clear(); // belongs to the old subdomain matrices, see setup_solvers()
-    // A single local subdomain that is the whole overlapping subdomain shares the matrix. With several, the matrices
-    // are copies, because the elimination of the boundary below modifies the matrix and the others are taken from it
+    // A single local subdomain is the whole overlapping subdomain, so its matrix is A_full itself (and the elimination
+    // of the boundary below modifies A_full). With several, the matrix of every local subdomain is a copy of its rows
+    // and columns of A_full, and A_full stays unmodified
     auto A_subs = local_subdomains_ == 1 ? std::vector<std::shared_ptr<LocalMat<T>>>{A_full} : submatrices(*A_full, std::span<const LocalSubdomain>(subdomains_));
     for (std::size_t j = 0; j < subdomains_.size(); ++j) {
       const auto& sd = subdomains_[j];
