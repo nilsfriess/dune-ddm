@@ -236,6 +236,7 @@ public:
   /// Moving hands the exchange over: the moved-from handle has nothing left to wait for.
   Exchange(Exchange&&) noexcept = default;
 
+  /// Waits for the exchange held by `*this`, then takes over the one of `other`
   Exchange& operator=(Exchange&& other) noexcept
   {
     if (this != &other) {
@@ -298,6 +299,9 @@ class Communication {
   };
 
 public:
+  /** Sets up the exchange for the local indices described by `roots`, one entry per local index. Collective on
+   *  `comm`.
+   */
   Communication(MPI_Comm comm, const std::vector<CommunicationNodes>& roots)
       : pattern(std::make_shared<const CommunicationPattern>(comm, roots))
       , roots_(roots)
@@ -324,9 +328,10 @@ public:
   Communication(const Communication&) = delete;
   Communication& operator=(const Communication&) = delete;
 
-  // The exchangers are held behind pointers, so moving does not invalidate the buffers an ongoing
-  // exchange handed to MPI.
+  /// The exchangers are held behind pointers, so moving does not invalidate the buffers an ongoing exchange handed to
+  /// MPI.
   Communication(Communication&&) = default;
+  /// See the move constructor
   Communication& operator=(Communication&&) = default;
 
   /** Broadcasts the values of all indices from their owners to all ranks holding copies of them.
@@ -380,6 +385,7 @@ public:
     Logger::get().endEvent(dot_allreduce_event);
   }
 
+  /// The global Euclidean norm of `v`, every index is counted once (on its owner). Collective.
   template <class T>
   typename Vec<T>::real_type norm(const Vec<T>& v) const
   {
@@ -390,12 +396,15 @@ public:
     return sqrt(std::real(res));
   }
 
+  /// The MPI communicator together with the rank and size in it
   Communicator communicator() const { return c; }
 
-  // Convenience methods to access size and rank
+  /// The rank in the communicator
   [[nodiscard]] int rank() const { return c.rank(); }
+  /// The number of ranks in the communicator
   [[nodiscard]] int size() const { return c.size(); }
 
+  /// The exchange plans: which indices are sent to and received from which rank
   const CommunicationPattern& communication_pattern() const { return *pattern; }
 
   /// The owner rank and global id of every local index, as passed to the constructor
@@ -404,6 +413,7 @@ public:
   /// The pattern, to build a second Communication on the same topology without redoing the setup.
   std::shared_ptr<const CommunicationPattern> shared_pattern() const { return pattern; }
 
+  /// The global number of indices, i.e. the number of indices owned by some rank. Collective.
   std::size_t count_owners() const
   {
     std::size_t owners = std::ranges::count_if(owner_mask, [&](auto&& e) { return e != 0; });

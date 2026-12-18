@@ -17,71 +17,83 @@
 #include <utility>
 
 namespace ddm {
+/** Base class of all preconditioners: applies the inverse of an approximation P of the matrix A.
+ *
+ *  A preconditioner is created with create_prec() from a config whose `type` key names the implementation, e.g.
+ *  `schwarz` for SchwarzPrec. It is also an ISTL preconditioner, so it can be passed to ISTL's solvers.
+ *
+ *  To add a preconditioner, derive from this class, implement do_apply(), do_update() and do_info(), and register a
+ *  factory with register_prec(). The public functions check their arguments before they call the implementation.
+ */
 template <class T>
 class Prec : public Dune::Preconditioner<Vec<T>, Vec<T>> {
 public:
-  using value_type = T;
+  using value_type = T; ///< the scalar type
 
   virtual ~Prec() = default;
   Prec(const Prec&) = delete;
   Prec& operator=(const Prec&) = delete;
 
+  /// Does nothing, for ISTL's solvers
   void pre(Vec<T>&, Vec<T>&) override {}
+  /// Does nothing, for ISTL's solvers
   void post(Vec<T>&) override {}
 
-  // Sequential by default, parallel implementations override this
+  /// The ISTL solver category: sequential by default, parallel implementations override this
   Dune::SolverCategory::Category category() const override
   {
     return Dune::SolverCategory::sequential;
   }
 
-  // z = P^{-1} r
+  /// `z = P^{-1} r`. `z` and `r` must be distinct.
   void apply(Vec<T>& z, const Vec<T>& r) final
   {
     check_apply_args(z.multivec(), r.multivec(), "apply()");
     do_apply(z, r);
   }
 
-  // Z = P^{-1} R column by column
+  /// `Z = P^{-1} R`, column by column
   void apply(MultiVec<T>& Z, const MultiVec<T>& R)
   {
     check_apply_args(Z, R, "apply()");
     do_apply_multi(Z, R);
   }
 
-  // z = P^{-T} r. Not every preconditioner supports this, the others throw
+  /// `z = P^{-T} r`. Not every preconditioner supports this, the others throw.
   void apply_transposed(Vec<T>& z, const Vec<T>& r)
   {
     check_apply_args(z.multivec(), r.multivec(), "apply_transposed()");
     do_apply_transposed(z, r);
   }
 
-  // Z = P^{-T} R column by column. Not every preconditioner supports this, the others throw
+  /// `Z = P^{-T} R`, column by column. Not every preconditioner supports this, the others throw.
   void apply_transposed(MultiVec<T>& Z, const MultiVec<T>& R)
   {
     check_apply_args(Z, R, "apply_transposed()");
     do_apply_transposed_multi(Z, R);
   }
 
-  // Recomputes the preconditioner after the values (but not the pattern) of the matrix changed
+  /// Recomputes the preconditioner after the values (but not the pattern) of the matrix changed
   void update()
   {
     DDM_CHECK(A_->is_assembled(), "prec: update() called with unassembled matrix");
     do_update();
   }
 
+  /// The matrix A that the preconditioner approximates
   const std::shared_ptr<const Mat<T>>& mat() const
   {
     return A_;
   }
 
-  // Print info about the preconditioner
+  /// Prints the type and the settings of the preconditioner
   void info() const
   {
     do_info();
   }
 
 protected:
+  /// `A` must be square
   explicit Prec(std::shared_ptr<const Mat<T>> A)
       : A_(std::move(A))
   {
@@ -112,48 +124,62 @@ private:
     }
   }
 
-  // Every preconditioner implements the application to one vector
+  /// Implements apply() for one vector. Every preconditioner implements this.
   virtual void do_apply(Vec<T>& z, const Vec<T>& r) = 0;
 
-  // Preconditioners that can do better than one application per column override this
+  /// Implements apply() for a multivector. The default applies do_apply() to each column, preconditioners that can do
+  /// better override this.
   virtual void do_apply_multi(MultiVec<T>& Z, const MultiVec<T>& R)
   {
     for_each_column(Z, R, [this](Vec<T>& z, const Vec<T>& r) { do_apply(z, r); });
   }
 
+  /// Implements apply_transposed() for one vector. The default throws.
   virtual void do_apply_transposed(Vec<T>&, const Vec<T>&)
   {
     DDM_CHECK(false, "prec: apply_transposed() is not supported by this preconditioner");
   }
 
+  /// Implements apply_transposed() for a multivector. The default applies do_apply_transposed() to each column.
   virtual void do_apply_transposed_multi(MultiVec<T>& Z, const MultiVec<T>& R)
   {
     for_each_column(Z, R, [this](Vec<T>& z, const Vec<T>& r) { do_apply_transposed(z, r); });
   }
+
+  /// Implements update()
   virtual void do_update() = 0;
+
+  /// Implements info()
   virtual void do_info() const = 0;
 
   std::shared_ptr<const Mat<T>> A_;
 };
 
+/// The Registry of the preconditioner types. A factory receives the config and the matrix.
 template <class T>
 using PrecRegistry = Registry<std::shared_ptr<Prec<T>>, std::shared_ptr<const Mat<T>>>;
 
-// Registers a prec that works for any backend
+/// Registers a preconditioner type that works for any backend
 template <class T>
 void register_prec(std::string name, typename PrecRegistry<T>::Factory factory)
 {
   PrecRegistry<T>::instance().add(std::move(name), std::move(factory));
 }
 
-// Registers a prec that is only used for matrices of the given backend. It takes precedence over one with the same
-// name that is registered for any backend.
+/** Registers a preconditioner type that is only used for matrices of the given backend. It takes precedence over one
+ *  with the same name that is registered for any backend.
+ */
 template <class T>
 void register_prec(std::string name, BackendId backend, typename PrecRegistry<T>::Factory factory)
 {
   PrecRegistry<T>::instance().add(std::move(name), backend, std::move(factory));
 }
 
+/** Creates the preconditioner of type `config["type"]` for the matrix `A`.
+ *
+ *  The type defaults to `none`, i.e. no preconditioning. The preconditioner reads its own options from `config`. If a
+ *  type is registered for the backend of `A` (see register_prec()), that implementation is used.
+ */
 template <class T>
 std::shared_ptr<Prec<T>> create_prec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
 {

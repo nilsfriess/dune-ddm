@@ -29,10 +29,13 @@ OUTPUT_LANGUAGE        = English
 #---------------------------------------------------------------------------
 # Input
 #---------------------------------------------------------------------------
+# doc/pages holds the documentation that belongs to no header, e.g. of the
+# namespaces.
 INPUT                  = README.md \
-                         include/ddm
+                         include/ddm \
+                         doc/pages
 RECURSIVE              = YES
-FILE_PATTERNS          = *.hh *.md
+FILE_PATTERNS          = *.hh *.md *.dox
 # Emacs lock files (.#name.hh) are dangling symlinks that match *.hh.
 EXCLUDE_PATTERNS       = .#*
 USE_MDFILE_AS_MAINPAGE = README.md
@@ -55,6 +58,9 @@ STRIP_FROM_INC_PATH    = include
 # for the report on what is still missing a comment.
 EXTRACT_ALL            = YES
 EXTRACT_PRIVATE        = NO
+# The base classes (Prec, Solver, MultiVec, ...) declare the functions that an
+# implementation overrides as private virtual do_*() functions.
+EXTRACT_PRIV_VIRTUAL   = YES
 EXTRACT_STATIC         = YES
 EXTRACT_LOCAL_CLASSES  = YES
 EXTRACT_ANON_NSPACES   = NO
@@ -78,6 +84,8 @@ SORT_MEMBERS_CTORS_1ST = YES
 # first sentence act as the brief where @brief is absent.
 JAVADOC_AUTOBRIEF      = YES
 QT_AUTOBRIEF           = NO
+# Keeps "e.g. " and "i.e. " from ending the brief description, see the file.
+INPUT_FILTER           = "sed -E -f doc/brief.sed"
 MULTILINE_CPP_IS_BRIEF = NO
 INHERIT_DOCS           = YES
 MARKDOWN_SUPPORT       = YES
@@ -110,7 +118,10 @@ QUIET                  = YES
 WARNINGS               = YES
 WARN_IF_DOC_ERROR      = YES
 WARN_IF_UNDOCUMENTED   = YES
-WARN_NO_PARAMDOC       = YES
+# Parameters are usually named in backticks in the running text, and only
+# functions with several parameters have @param lists. WARN_IF_INCOMPLETE_DOC
+# (on by default) still checks that such a list names all parameters.
+WARN_NO_PARAMDOC       = NO
 WARN_AS_ERROR          = NO
 
 #---------------------------------------------------------------------------

@@ -4,10 +4,16 @@
 #include <string_view>
 
 namespace ddm {
-// Identifies the data layout/memory space of an object. Objects can only be combined (e.g. in Mat::mv) if their
-// backends match, which lets an implementation static_cast its arguments to its own concrete types.
-enum class BackendId : std::uint8_t { istl };
+/** Identifies the data layout and memory space of an object.
+ *
+ *  Objects can only be combined (e.g. in LocalMat::mv()) if their backends match, which lets an implementation
+ *  `static_cast` its arguments to its own concrete types.
+ */
+enum class BackendId : std::uint8_t {
+  istl ///< DUNE-ISTL containers in host memory
+};
 
+/// The name of `backend`, as used in error messages
 constexpr std::string_view to_string(BackendId backend)
 {
   switch (backend) {

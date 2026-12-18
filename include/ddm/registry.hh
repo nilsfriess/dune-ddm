@@ -13,36 +13,45 @@
 #include <utility>
 
 namespace ddm {
-// Registers the built-in implementations. Called by all create_* functions, so users only need to call it if they
-// access a registry directly. Safe to call more than once.
+/** Registers the built-in implementations and the events of the Logger.
+ *
+ *  The create_*() functions call it, so users only need to call it before they access a registry directly. Safe to
+ *  call more than once.
+ */
 void initialize();
 
-// Maps type names to factories for one interface (LocalMat<T>, MultiVec<T>, ...). Result is the (smart) pointer type the
-// factories return. The factory receives the config subtree of the object (so implementations can read their own
-// options) followed by Args.
-//
-// A factory is registered either for any backend or for one specific backend. When creating an object for a backend,
-// the factory for that backend is preferred, the one for any backend is the fallback. This lets e.g. "ilu" pick the
-// implementation that matches the backend of the matrix, and lets a backend provide a specialized version of a
-// generic implementation.
+/** Maps type names to factories for one interface (LocalMat, MultiVec, Prec, ...).
+ *
+ *  `Result` is the (smart) pointer type the factories return. A factory receives the config subtree of the object, so
+ *  that implementations can read their own options, followed by `Args`. The registries of the library are
+ *  LocalMatRegistry, VecRegistry, PrecRegistry, SolverRegistry and EigensolverRegistry. initialize() fills them with
+ *  the built-in types, and the register_*() functions add more.
+ *
+ *  A factory is registered either for any backend or for one specific backend. When an object is created for a
+ *  backend, the factory for that backend is preferred, and the one for any backend is the fallback. This lets e.g.
+ *  `type = ilu` pick the implementation that matches the backend of the matrix, and lets a backend provide a
+ *  specialized version of a generic implementation.
+ */
 template <class Result, class... Args>
 class Registry {
 public:
+  /// Creates an object from its config subtree and the arguments `Args`
   using Factory = std::function<Result(const Dune::ParameterTree&, Args...)>;
 
+  /// The single registry of this interface
   static Registry& instance()
   {
     static Registry registry;
     return registry;
   }
 
-  // Registers a factory that works for any backend
+  /// Registers a factory that works for any backend
   void add(std::string name, Factory factory)
   {
     add(std::move(name), std::nullopt, std::move(factory));
   }
 
-  // Registers a factory for one backend, or for any backend if backend is std::nullopt
+  /// Registers a factory for one backend, or for any backend if `backend` is `std::nullopt`
   void add(std::string name, std::optional<BackendId> backend, Factory factory)
   {
     auto& by_backend = factories_[name];
@@ -50,14 +59,15 @@ public:
     by_backend.emplace(backend, std::move(factory));
   }
 
-  // Creates the type named by config["type"], or default_type if the key is missing, using the factory that is
-  // registered for any backend. `what` is used in error messages.
+  /** Creates the type named by `config["type"]`, or `default_type` if the key is missing, using the factory that is
+   *  registered for any backend. `what` names the object in error messages.
+   */
   Result create(std::string_view what, const Dune::ParameterTree& config, std::string_view default_type, Args... args) const
   {
     return create_for_backend(what, config, default_type, std::nullopt, std::move(args)...);
   }
 
-  // As create(), but prefers the factory registered for `backend` over the one registered for any backend
+  /// As create(), but prefers the factory registered for `backend` over the one registered for any backend
   Result create_for_backend(std::string_view what, const Dune::ParameterTree& config, std::string_view default_type, std::optional<BackendId> backend, Args... args) const
   {
     const auto type = config.get("type", std::string(default_type));
