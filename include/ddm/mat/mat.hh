@@ -64,6 +64,7 @@ public:
   {
     // TODO: This interface in principle allows device-resident data. But the element_blocks_ recording only works for host-data.
     if (record_values_) {
+      DDM_CHECK(!rows.empty(), "mat: recording add_values() requires a non-empty element block");
       DDM_ASSERT(std::ranges::equal(rows, cols), "mat: recording add_values() requires rows == cols (one element matrix per call)");
       DDM_ASSERT(vals.size() == rows.size() * rows.size(), "mat: recording add_values() got {} values for a {}x{} block", vals.size(), rows.size(), rows.size());
       element_blocks_->add(rows, vals);
