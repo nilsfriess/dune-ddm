@@ -29,12 +29,12 @@ namespace ddm {
  *  DuneDdmMacros.cmake), so PARDISO runs on one thread.
  *
  *  Config:
- *   - mtype:    PARDISO's matrix type (default: 11 for real, 13 for complex T, i.e. nonsymmetric). For the symmetric
- *               and Hermitian types (2, -2, 4, -4, 6), PARDISO is only given the upper triangle of the matrix, which
- *               still has to store all entries.
- *   - msglvl:   1 prints PARDISO's statistics
- *   - iparm<i>: sets iparm[i] (0-based, as in MKL's C documentation), overriding the defaults set below. Values that
- *               PARDISO does not accept are not caught.
+ *   - `mtype`:    PARDISO's matrix type (default: 11 for real, 13 for complex T, i.e. nonsymmetric). For the
+ *                 symmetric and Hermitian types (2, -2, 4, -4, 6), PARDISO is only given the upper triangle of the
+ *                 matrix, which still has to store all entries.
+ *   - `msglvl`:   1 prints PARDISO's statistics
+ *   - `iparm<i>`: sets iparm[i] (0-based, as in MKL's C documentation), overriding the defaults set below. Values
+ *                 that PARDISO does not accept are not caught.
  *  As for UMFPACK and STRUMPACK, there is no iterative refinement by default (iparm7 = 0), so the preconditioner is a
  *  fixed linear operator. PARDISO still refines twice when it had to perturb pivots.
  *
