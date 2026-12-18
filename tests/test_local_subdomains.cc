@@ -521,7 +521,7 @@ TestSuite test_harmonic(const FineLevel<double>& fine, const Mat<double>& A, con
     for (auto k : fine.subdomains[j].region.region_indices(dirichlet)) is_dirichlet[k] = true;
     const auto pou = fine.pous[j]->host_view(ddm::read);
     const auto w = W.host_view(ddm::read);
-    const auto aw = std::as_const(*AW).host_view(ddm::read);
+    const auto aw = AW->host_view(ddm::read);
     for (Index col = 0; col < W.cols(); ++col) {
       double w_max = 0;
       for (Index i = 0; i < W.rows(); ++i) w_max = std::max(w_max, std::abs(w(i, col)));

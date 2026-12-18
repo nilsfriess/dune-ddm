@@ -80,8 +80,8 @@ TestSuite test_basics()
   // While a host view is open, the multivector cannot be used otherwise
   auto Y = make_multivec<T>(5, 3);
   {
-    const auto view = std::as_const(*X).host_view(ddm::read);
-    t.checkThrow<Error>([&] { auto second = std::as_const(*X).host_view(ddm::read); }, "second host view");
+    const auto view = X->host_view(ddm::read);
+    t.checkThrow<Error>([&] { auto second = X->host_view(ddm::read); }, "second host view");
     t.checkThrow<Error>([&] { X->fill(T(1)); }, "fill() with an open host view");
     t.checkThrow<Error>([&] { Y->copy_from(*X); }, "copy_from() with an open host view of the argument");
   }
@@ -140,9 +140,9 @@ TestSuite test_views()
   // The owner and its views share one storage, of which only one host view can be open
   const auto V_expected = to_eigen(*V);
   {
-    const auto view = std::as_const(*V).host_view(ddm::read);
+    const auto view = V->host_view(ddm::read);
     t.check(view(5, 2) == V_expected(5, 2), "host view of a view");
-    t.checkThrow<Error>([&] { auto second = std::as_const(*X).host_view(ddm::read); }, "host view of the owner while one of a view is open");
+    t.checkThrow<Error>([&] { auto second = X->host_view(ddm::read); }, "host view of the owner while one of a view is open");
     t.checkThrow<Error>([&] { X->scale(T(1)); }, "using the owner while a host view of a view is open");
     t.checkThrow<Error>([&] { W->scale(T(1)); }, "using another view while a host view of a view is open");
   }

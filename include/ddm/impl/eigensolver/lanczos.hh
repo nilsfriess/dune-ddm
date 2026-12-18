@@ -435,7 +435,7 @@ private:
   {
     auto C = X.create_multivector(X.cols(), Y.cols());
     X.dot(Y, *C);
-    const auto view = std::as_const(*C).host_view(read);
+    const auto view = C->host_view(read);
     return Eigen::Map<const Matrix>(view.data(), X.cols(), Y.cols());
   }
 

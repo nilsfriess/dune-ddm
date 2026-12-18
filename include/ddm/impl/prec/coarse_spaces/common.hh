@@ -50,7 +50,7 @@ std::vector<Index> overlapping_dirichlet_dofs(const Mat<T>& A, const LocalMat<T>
   }
   ovlp.comm->broadcast(mask);
 
-  const auto view = std::as_const(mask).host_view(read);
+  const auto view = mask.host_view(read);
   for (std::size_t i = 0; i < view.size(); ++i)
     if (view[i] != T{0}) dirichlet.push_back(static_cast<Index>(i));
 

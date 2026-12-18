@@ -191,7 +191,7 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
     for (auto& [peer, nb] : result.peers) {
       auto& recv = recv_views.emplace_back(nb.rows->host_view(write));
       MPI_Irecv(recv.data(), static_cast<int>(recv.size()), mpi_type, peer, neighbour_data_tag, mpi_comm, &reqs.emplace_back());
-      const auto& out = send_views.emplace_back(std::as_const(*send.at(peer)).host_view(read));
+      const auto& out = send_views.emplace_back(send.at(peer)->host_view(read));
       MPI_Isend(out.data(), static_cast<int>(out.size()), mpi_type, peer, neighbour_data_tag, mpi_comm, &reqs.emplace_back());
     }
     MPI_Waitall(static_cast<int>(reqs.size()), reqs.data(), MPI_STATUSES_IGNORE);
@@ -455,7 +455,7 @@ private:
       shapes.push_back(row_block.values->cols());
       n_rows += row_block.values->rows();
       cols.insert(cols.end(), row_block.cols.begin(), row_block.cols.end());
-      const auto view = std::as_const(*row_block.values).host_view(read);
+      const auto view = row_block.values->host_view(read);
       values.insert(values.end(), view.data(), view.data() + view.size());
     }
 
@@ -545,7 +545,7 @@ private:
   void gather_coarse_defect()
   {
     MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
-    const auto c = std::as_const(*c_).host_view(read);
+    const auto c = c_->host_view(read);
     if (rank_ == 0) {
       auto d0 = d0_->host_view(write);
       MPI_Gatherv(c.data(), static_cast<int>(c.size()), Dune::MPITraits<T>::getType(), d0.data(), row_counts_.data(), row_displs_.data(), Dune::MPITraits<T>::getType(), 0, mpi_comm);
@@ -562,7 +562,7 @@ private:
     MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
     auto c = c_->host_view(write);
     if (rank_ == 0) {
-      const auto x0 = std::as_const(*x0_).host_view(read);
+      const auto x0 = x0_->host_view(read);
       MPI_Scatterv(x0.data(), row_counts_.data(), row_displs_.data(), Dune::MPITraits<T>::getType(), c.data(), static_cast<int>(c.size()), Dune::MPITraits<T>::getType(), 0, mpi_comm);
     }
     else {

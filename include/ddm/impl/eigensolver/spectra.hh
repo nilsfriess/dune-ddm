@@ -81,7 +81,7 @@ public:
     solve_((projection_transposed_ ? pt_ : b_).multivec(), x_.multivec());
     if (projection_) projection_(x_.multivec(), p_.multivec());
 
-    const auto y = std::as_const(projection_ ? p_ : x_).host_view(read);
+    const auto y = (projection_ ? p_ : x_).host_view(read);
     std::copy_n(y.data(), y.size(), y_out);
   }
 
@@ -118,7 +118,7 @@ public:
       std::copy_n(x_in, x.size(), x.data());
     }
     B_->mv(x_, y_);
-    const auto y = std::as_const(y_).host_view(read);
+    const auto y = y_.host_view(read);
     std::copy_n(y.data(), y.size(), y_out);
   }
 
@@ -224,7 +224,7 @@ private:
         std::copy_n(random.data(), n, view.data());
       }
       this->projection()(v0.multivec(), p0.multivec());
-      const auto view = std::as_const(p0).host_view(read);
+      const auto view = p0.host_view(read);
       geigs.init(view.data());
     }
     else geigs.init();

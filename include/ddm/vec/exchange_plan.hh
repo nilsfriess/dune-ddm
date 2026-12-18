@@ -68,7 +68,7 @@ public:
 
   const Buffers& pack(MultiVec<T>& v) override
   {
-    const auto data = std::as_const(v).host_view(read);
+    const auto data = v.host_view(read);
     for (auto& [peer, buffer] : send_storage_) {
       const auto& send_idx = idxs_.at(peer).send_idx;
       for (std::size_t k = 0; k < send_idx.size(); ++k) buffer[k] = data[send_idx[k]];

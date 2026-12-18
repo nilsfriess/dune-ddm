@@ -124,7 +124,7 @@ public:
     A_dir_->solve_transposed(X, *tmp_);
 
     Y.zero();
-    auto tmp_host = std::as_const(*tmp_).host_view(read);
+    auto tmp_host = tmp_->host_view(read);
     auto y_host = Y.host_view(read_write);
     for (Index k = 0; k < X.cols(); ++k)
       for (auto idx : boundary_) y_host(idx, k) = tmp_host(idx, k);
@@ -258,7 +258,7 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_saddle_point(const Dune::Parame
   const auto big = eigensolver->vectors();
   auto vectors = std::shared_ptr<MultiVec<T>>(A->create_domain_multivector(big->cols()));
   {
-    const auto big_view = std::as_const(*big).host_view(read);
+    const auto big_view = big->host_view(read);
     auto view = vectors->host_view(write);
 
     const std::size_t m_big = n_big;
@@ -417,8 +417,8 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_basis(const Dune::ParameterTree
   Matrix Z(n_boundary, nev);
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Eigensolver", "solve")};
-    const auto at = std::as_const(*At).host_view(read);
-    const auto bt = std::as_const(*Bt).host_view(read);
+    const auto at = At->host_view(read);
+    const auto bt = Bt->host_view(read);
     Matrix Bm = Eigen::Map<const Matrix>(bt.data(), n_boundary, n_boundary);
     Matrix S = Eigen::Map<const Matrix>(at.data(), n_boundary, n_boundary) + Bm;
     const int n = static_cast<int>(n_boundary);

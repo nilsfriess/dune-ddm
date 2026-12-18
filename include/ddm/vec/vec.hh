@@ -90,7 +90,7 @@ public:
 
   HostView<const T> host_view(read_t) const
   {
-    return std::as_const(checked_mv()).host_view(read);
+    return checked_mv().host_view(read);
   }
   HostView<T> host_view(write_t)
   {
