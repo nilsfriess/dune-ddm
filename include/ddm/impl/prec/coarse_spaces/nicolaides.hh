@@ -54,14 +54,15 @@ std::shared_ptr<CoarseSpace<T>> nicolaides_coarse_space(const FineLevel<T>& fine
     for (auto i : dirichlet) view[i] = T{0};
   }
 
+  // Block j holds the vectors D_j R_j v for all vectors v, on local subdomain j: basis_j has one row per index of the
+  // local subdomain and one column per vector v
   auto blocks = detail::local_bases<T>(subdomains, [&](std::size_t j) {
     const auto indices = subdomains[j].region.indices();
     auto basis_j = pous[j]->multivec().create_multivector(std::ssize(indices), std::ssize(vectors));
-    auto w = *pous[j]; // a vector on local subdomain j
     for (std::size_t i = 0; i < vectors.size(); ++i) {
-      vectors[i].multivec().pack_rows(indices, w.multivec());
-      pous[j]->pointwise_mult(w, w);
-      column(*basis_j, static_cast<Index>(i)) = w;
+      auto w = column(*basis_j, static_cast<Index>(i)); // a view of column i
+      vectors[i].multivec().pack_rows(indices, w.multivec()); // w[k] = v_i[indices[k]], i.e. w = R_j v_i
+      pous[j]->pointwise_mult(w, w);                          // w *= D_j (entry by entry)
     }
     return basis_j;
   });
