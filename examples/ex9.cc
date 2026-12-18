@@ -411,3 +411,6 @@ int main(int argc, char** argv)
 {
   return ddm::examples::run_example<Grid>(argc, argv, run);
 }
+
+// Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -config examples/ini/methods/geneo.ini -flow.prec.type schwarz -grid.refine 0

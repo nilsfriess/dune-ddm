@@ -256,8 +256,9 @@ if(DUNE_DDM_ENABLE_WARNINGS)
   endif()
 endif()
 
-add_subdirectory(examples)
+# Before examples/, which has tests too (see examples/CMakeLists.txt)
 enable_testing()
+add_subdirectory(examples)
 add_subdirectory(tests)
 add_subdirectory(doc)
 
