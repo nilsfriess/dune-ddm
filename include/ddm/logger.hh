@@ -499,6 +499,8 @@ public:
 
   // Distinguish e.g. the factors of fine/0, coarse space/0/Lanczos and coarse correction on the same rank.
   // Like ScopedLog, this assumes setup is sequential within each rank. Existing event and stat names are unchanged.
+  // The scope appends "name/" (and "index/") to the prefix of diagnostic(), and its destructor restores the prefix of
+  // the enclosing scope.
   class DiagnosticScope {
   public:
     explicit DiagnosticScope(std::string_view name, std::optional<std::size_t> index = {})
@@ -509,7 +511,7 @@ public:
       prefix_ += '/';
       if (index) prefix_ += std::to_string(*index) + "/";
     }
-    ~DiagnosticScope() { prefix_.resize(size_); }
+    ~DiagnosticScope() { prefix_.resize(size_); } // cuts off what the constructor appended
 
     DiagnosticScope(const DiagnosticScope&) = delete;
     DiagnosticScope& operator=(const DiagnosticScope&) = delete;

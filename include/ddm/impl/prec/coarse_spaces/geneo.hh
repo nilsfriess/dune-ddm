@@ -17,9 +17,9 @@
 namespace ddm {
 /** GenEO coarse space: the eigenvectors v of A_neu v = lambda D A_neu D v with the smallest eigenvalues, multiplied
  *  by the partition of unity D. A_neu is the Neumann matrix on the overlapping subdomain (A must have been assembled
- *  with record_values). The rows A's zero_rows() was called for are treated as Dirichlet dofs. If a symmetric matrix is attached to A (see Mat<T>::get_symmetric_part())
- *  then this matrix (instead of A) is used to build the Neumann matrix (this is the eigenvalue problem of the so-called
- *  Δ-GenEO method from arxiv:2103.16703).
+ *  with record_values). The rows A's zero_rows() was called for are treated as Dirichlet dofs. If a symmetric matrix
+ *  is attached to A (see Mat<T>::get_symmetric_part()) then this matrix (instead of A) is used to build the Neumann
+ *  matrix (this is the eigenvalue problem of the so-called Δ-GenEO method from arxiv:2103.16703).
  *
  *  With local subdomains (see partition_matrix_with_overlap()), every local subdomain j solves this eigenproblem on its
  *  own region, with its Neumann matrix and its partition of unity D_j = fine.pous[j]. Its vectors are block j of the
