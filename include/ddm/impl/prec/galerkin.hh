@@ -203,7 +203,8 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
  *  extended by zero. Collective.
  *
  *  Our basis comes in blocks (see CoarseSpace), and so do our rows. Block j holds the vectors W_j on its indices, and
- *  A_blocks[j] is the matrix on these indices (the restriction of A, e.g. the matrix of the local subdomain). The rows
+ *  A_blocks[j] is the matrix on these indices (the restriction of A, e.g. the matrix of the local subdomain, only its
+ *  local matrix is used). The rows
  *  of block j are
  *
  *    W_j^H A_j [C_k ...],
@@ -217,7 +218,7 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
  *  the rows of the vectors of block j; values is dense, and cols[c] is the global number of its column c.
  */
 template <class T>
-CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, const CoarseSpace<T>& cs)
+CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> A_blocks, const CoarseSpace<T>& cs)
 {
   DDM_CHECK(A_blocks.size() == cs.blocks.size(), "coarse_matrix_rows: {} matrices for {} blocks", A_blocks.size(), cs.blocks.size());
   const auto neighbours = neighbour_basis(cs);
@@ -242,7 +243,7 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
   CoarseRows<T> rows;
   for (std::size_t j = 0; j < cs.blocks.size(); ++j) {
     const auto& W = *cs.blocks[j].vectors;
-    const auto& A_j = *A_blocks[j];
+    const auto& A_j = A_blocks[j]->local();
     DDM_CHECK(A_j.rows() == W.rows() && A_j.cols() == W.rows(), "coarse_matrix_rows: matrix {} is {}x{}, but block {} has {} rows", j, A_j.rows(), A_j.cols(), j, W.rows());
 
     auto& row_block = rows.blocks.emplace_back();
@@ -294,8 +295,9 @@ template <class T>
 class CoarseCorrection final : public Prec<T> {
 public:
   // A_blocks[b] is the restriction of A to the indices of block b of the coarse space (with a single block, to the
-  // whole overlapping index set). They are only used in the constructor. Collective
-  CoarseCorrection(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::span<const LocalMat<T>* const> A_blocks, std::shared_ptr<const CoarseSpace<T>> cs)
+  // whole overlapping index set), e.g. the matrices of the local subdomains. They are only used in the constructor.
+  // Collective
+  CoarseCorrection(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::span<const std::shared_ptr<const Mat<T>>> A_blocks, std::shared_ptr<const CoarseSpace<T>> cs)
       : Prec<T>(std::move(A))
       , cs_(std::move(cs))
       , apply_event_(Logger::get().registerOrGetEvent("Coarse correction", "apply"))

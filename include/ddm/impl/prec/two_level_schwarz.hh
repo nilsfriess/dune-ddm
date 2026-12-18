@@ -87,13 +87,9 @@ public:
     logger.record_memory("after coarse space");
     logger.phase_barrier(comm);
 
-    // The matrix of every block of the coarse space: the matrix on the whole overlapping index set for a single block
-    // that covers all indices, otherwise the matrix of the block's local subdomain
-    std::vector<const LocalMat<T>*> A_blocks;
-    if (coarse_space_->blocks.size() == 1 && coarse_space_->blocks[0].covers_all()) A_blocks.push_back(schwarz_.get_full_overlapping_mat().get());
-    else
-      for (const auto& A_sub : schwarz_.get_overlapping_mats()) A_blocks.push_back(&A_sub->local());
-    coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), A_blocks, coarse_space_);
+    // Block j of the coarse space belongs to local subdomain j, so its matrix is A_subs[j]. A single local subdomain is
+    // the whole overlapping subdomain, and A_subs[0] is the matrix on the whole overlapping index set
+    coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), fine.A_subs, coarse_space_);
     logger.record_memory("after coarse correction");
     logger.phase_barrier(comm);
 

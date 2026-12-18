@@ -391,12 +391,10 @@ std::shared_ptr<const CoarseSpace<double>> coarse_space(const CoarseSpaceCase& c
 std::unique_ptr<CoarseCorrection<double>> coarse_correction(const FineLevel<double>& fine, std::shared_ptr<const Mat<double>> A, std::shared_ptr<const CoarseSpace<double>> cs,
                                                             const Dune::ParameterTree& config = {})
 {
-  // The matrix of every block: the matrix on the whole overlapping index set for a single block that covers all
-  // indices, otherwise the matrix of the block's local subdomain
-  std::vector<const LocalMat<double>*> A_blocks;
-  if (cs->blocks.size() == 1 && cs->blocks[0].covers_all()) A_blocks.push_back(fine.A_full.get());
-  else
-    for (const auto& A_sub : fine.A_subs) A_blocks.push_back(&A_sub->local());
+  // The matrix of every block: the matrix of its local subdomain, or the matrix on the whole overlapping index set for
+  // a single block that covers all indices while there are several local subdomains (see single_block())
+  std::vector<std::shared_ptr<const Mat<double>>> A_blocks = fine.A_subs;
+  if (cs->blocks.size() == 1 && cs->blocks[0].covers_all() && fine.A_subs.size() > 1) A_blocks = {std::make_shared<const Mat<double>>(Dune::ParameterTree{}, fine.A_full->clone(), nullptr)};
   return std::make_unique<CoarseCorrection<double>>(config, std::move(A), A_blocks, std::move(cs));
 }
 
