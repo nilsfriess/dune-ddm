@@ -232,7 +232,7 @@ private:
   /* Sets up the local subdomains and their matrices:
    * 1. A_full, the matrix on the overlapping index set of the rank (see overlapping_matrix()).
    * 2. The local subdomains, by partitioning the graph of A_full (see partition_matrix_with_overlap()). Only on the
-   *    first call, they only depend on the pattern.
+   *    first call, since they only depend on the pattern.
    * 3. The matrix of every local subdomain, extracted from A_full (see submatrices()), with the outermost layer
    *    eliminated, and the partitions of unity on the local subdomains.
    * Collective.

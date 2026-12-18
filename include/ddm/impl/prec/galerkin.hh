@@ -204,8 +204,7 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
  *
  *  Our basis comes in blocks (see CoarseSpace), and so do our rows. Block j holds the vectors W_j on its indices, and
  *  A_blocks[j] is the matrix on these indices (the restriction of A, e.g. the matrix of the local subdomain, only its
- *  local matrix is used). The rows
- *  of block j are
+ *  local matrix is used). The rows of block j are
  *
  *    W_j^H A_j [C_k ...],
  *
