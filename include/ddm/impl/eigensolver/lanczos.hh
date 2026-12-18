@@ -123,6 +123,9 @@ private:
     const Index nev_max = tau ? std::min<Index>(this->nev_max(), n - 2 * s) : nev;
     const Real theta_tau = tau ? 1 / std::abs(*tau - this->shift()) : 0;
 
+    Logger::DiagnosticScope scope("Lanczos");
+    auto& log = Logger::get();
+    logger::debug_all("{}starting: n={} nev={} ncv={} blocksize={} shift={}", log.diagnostic_prefix(), n, nev, ncv, s, this->shift());
     shift_invert_ = this->make_shift_invert(config_, this->shift());
     BX_ = this->A()->create_domain_multivector(s);
     tmp_ = this->A()->create_domain_multivector(s);
@@ -189,6 +192,9 @@ private:
       if (k == want) {
         const Index count = tau ? std::clamp(above, nev, nev_max) : nev;
         logger::debug_all("Lanczos converged after {} restarts and {} operator applications (block size {}, ncv {}, {} eigenpairs)", restart, n_op, s, ncv, count);
+        log.diagnostic("restarts", restart);
+        log.diagnostic("operator columns", n_op);
+        log.diagnostic("eigenpairs", count);
         if (tau) log_threshold(theta, count, above, nev_max, *tau);
         set_result(*storage->columns(0, m), theta, Y, count);
         break;
@@ -208,6 +214,12 @@ private:
       if (m + s <= ncv) continue;
 
       // 4. Thick restart with the k converged Ritz vectors and a fraction of the others, leaving room for one more block
+      // Use the relative residual of the first unconverged Ritz pair of the shift-invert operator.
+      if (logger::get_level() == logger::Level::trace && k < m) {
+        const Real magnitude = std::abs(theta(k));
+        const Real residual = magnitude > 0 ? (E * Y.col(k)).norm() / magnitude : std::numeric_limits<Real>::infinity();
+        logger::trace_all("{}restart={} n_op={} converged={}/{} theta={} relative residual={:.6e}", log.diagnostic_prefix(), restart, n_op, k, want, theta(k), residual);
+      }
       DDM_CHECK(restart < this->maxit(), "lanczos eigensolver: only {} of {} eigenpairs converged after {} restarts", k, want, restart);
       Logger::ScopedLog sl_restart{restart_event};
       const Index kept = std::min(k + std::max<Index>(1, static_cast<Index>(keep_ * static_cast<double>(m - k))), ncv - s);
@@ -423,7 +435,7 @@ private:
   {
     auto C = X.create_multivector(X.cols(), Y.cols());
     X.dot(Y, *C);
-    const auto view = std::as_const(*C).host_view(read);
+    const auto view = C->host_view(read);
     return Eigen::Map<const Matrix>(view.data(), X.cols(), Y.cols());
   }
 

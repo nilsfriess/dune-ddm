@@ -1,10 +1,9 @@
 // Unit tests of the MultiVec interface: host views, views of columns, the block operations and the operations with
 // vectors, checked against Eigen for float, double and complex<double>
 
-#include "test_helpers.hh"
-
 #include "ddm/impl/mat/istlmat.hh"
 #include "ddm/mat/pattern.hh"
+#include "test_helpers.hh"
 
 #include <complex>
 #include <dune/common/exceptions.hh>
@@ -81,8 +80,8 @@ TestSuite test_basics()
   // While a host view is open, the multivector cannot be used otherwise
   auto Y = make_multivec<T>(5, 3);
   {
-    const auto view = std::as_const(*X).host_view(ddm::read);
-    t.checkThrow<Error>([&] { auto second = std::as_const(*X).host_view(ddm::read); }, "second host view");
+    const auto view = X->host_view(ddm::read);
+    t.checkThrow<Error>([&] { auto second = X->host_view(ddm::read); }, "second host view");
     t.checkThrow<Error>([&] { X->fill(T(1)); }, "fill() with an open host view");
     t.checkThrow<Error>([&] { Y->copy_from(*X); }, "copy_from() with an open host view of the argument");
   }
@@ -141,9 +140,9 @@ TestSuite test_views()
   // The owner and its views share one storage, of which only one host view can be open
   const auto V_expected = to_eigen(*V);
   {
-    const auto view = std::as_const(*V).host_view(ddm::read);
+    const auto view = V->host_view(ddm::read);
     t.check(view(5, 2) == V_expected(5, 2), "host view of a view");
-    t.checkThrow<Error>([&] { auto second = std::as_const(*X).host_view(ddm::read); }, "host view of the owner while one of a view is open");
+    t.checkThrow<Error>([&] { auto second = X->host_view(ddm::read); }, "host view of the owner while one of a view is open");
     t.checkThrow<Error>([&] { X->scale(T(1)); }, "using the owner while a host view of a view is open");
     t.checkThrow<Error>([&] { W->scale(T(1)); }, "using another view while a host view of a view is open");
   }
@@ -435,6 +434,14 @@ TestSuite test_vector_ops()
     expected = Matrix<T>::Zero(7, c.count + 1);
     for (std::size_t k = 0; k < idx.size(); ++k) expected.row(idx[k]).tail(c.count) = packed.row(k);
     t.check(to_eigen(*Z_owner) == expected, std::format("unpack_rows(), {}", where));
+
+    // Add the rows of a random buffer to the rows idx of X, the other rows stay as they are
+    const Matrix<T> b = random_matrix<T>(3, c.count, 18);
+    from_eigen(*buffer, b);
+    X.add_rows(*buffer, idx);
+    expected = Mx;
+    for (std::size_t k = 0; k < idx.size(); ++k) expected.row(idx[k]).segment(c.first, c.count) += b.row(k);
+    t.check(approx(to_eigen(*X_owner), expected), std::format("add_rows(), {}", where));
   }
   return t;
 }
@@ -502,7 +509,12 @@ TestSuite test_spmm()
     A->usmv(alpha, x0, y1);
     auto d = column(*Y, 4);
     A->get_diag(d);
-    t.checkThrow<Error>([&] { auto x0_again = column(*X, 0); A->mv(x0, x0_again); }, "mv() with x and y views of the same column");
+    t.checkThrow<Error>(
+        [&] {
+          auto x0_again = column(*X, 0);
+          A->mv(x0, x0_again);
+        },
+        "mv() with x and y views of the same column");
   }
   expected = Matrix<T>::Zero(8, 5);
   expected.col(1) = (T(1) + alpha) * A_dense * Mx.col(0);
@@ -570,6 +582,9 @@ TestSuite test_errors()
   auto buffer = make_multivec<T>(2, 4);
   t.checkThrow<Error>([&] { X->pack_rows(bad_idx, *buffer); }, "pack_rows() with a row out of range");
   t.checkThrow<Error>([&] { X->columns(0, 2)->unpack_rows(*X->columns(1, 2), std::vector<Index>(6, 0), 0); }, "unpack_rows() with an overlapping buffer");
+  t.checkThrow<Error>([&] { X->add_rows(*buffer, bad_idx); }, "add_rows() with a row out of range");
+  auto buffer3 = make_multivec<T>(2, 3);
+  t.checkThrow<Error>([&] { X->add_rows(*buffer3, std::vector<Index>{0, 1}); }, "add_rows() with the wrong number of columns");
   return t;
 }
 

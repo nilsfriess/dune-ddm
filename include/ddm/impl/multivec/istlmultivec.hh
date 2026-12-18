@@ -183,8 +183,8 @@ private:
     std::vector<T> tmp(static_cast<std::size_t>(std::min(block_rows, n) * k));
     for (Index first = 0; first < n; first += block_rows) {
       const Index rows = std::min(block_rows, n - first);
-      detail::blas::gemm('N', 'N', blas_int(rows), blas_int(k), blas_int(this->cols()), T{1}, data_.data() + first, leading_dim(blas_int(n)), as_istl(M).data().data(),
-                         leading_dim(blas_int(M.rows())), T{0}, tmp.data(), leading_dim(blas_int(rows)));
+      detail::blas::gemm('N', 'N', blas_int(rows), blas_int(k), blas_int(this->cols()), T{1}, data_.data() + first, leading_dim(blas_int(n)), as_istl(M).data().data(), leading_dim(blas_int(M.rows())),
+                         T{0}, tmp.data(), leading_dim(blas_int(rows)));
       for (Index j = 0; j < k; ++j) std::copy_n(tmp.data() + j * rows, rows, data_.data() + j * n + first);
     }
   }
@@ -223,6 +223,17 @@ private:
 
     for (std::size_t c = 0; c < m; ++c)
       for (std::size_t k = 0; k < k_max; ++k) data_[(first + c) * n + idx[k]] = b[c * k_max + k];
+  }
+
+  void do_add_rows(const MultiVec<T>& buffer, std::span<const Index> idx) override
+  {
+    const auto b = as_istl(buffer).data();
+    const std::size_t n = this->rows();
+    const std::size_t k_max = idx.size();
+    const std::size_t m = this->cols();
+
+    for (std::size_t c = 0; c < m; ++c)
+      for (std::size_t k = 0; k < k_max; ++k) data_[c * n + idx[k]] += b[c * k_max + k];
   }
 
   void do_scale_rows(const MultiVec<T>& d) override

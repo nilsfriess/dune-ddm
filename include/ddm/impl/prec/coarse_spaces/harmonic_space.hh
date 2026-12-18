@@ -7,7 +7,6 @@
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
 #include "ddm/multivec/multivec.hh"
-#include "ddm/overlap.hh"
 #include "ddm/region.hh"
 #include "ddm/solver/solver.hh"
 #include "ddm/vec/vec.hh"
@@ -125,7 +124,7 @@ public:
     A_dir_->solve_transposed(X, *tmp_);
 
     Y.zero();
-    auto tmp_host = std::as_const(*tmp_).host_view(read);
+    auto tmp_host = tmp_->host_view(read);
     auto y_host = Y.host_view(read_write);
     for (Index k = 0; k < X.cols(); ++k)
       for (auto idx : boundary_) y_host(idx, k) = tmp_host(idx, k);
@@ -150,18 +149,18 @@ private:
 
 namespace detail {
 
-/** The space H of discrete A-harmonic functions on the overlapping subdomain of ovlp, with the outermost layer as the
- *  boundary. A_ovlp is the restriction of A to the overlapping subdomain, dirichlet are the Dirichlet dofs, sorted (see
- *  overlapping_dirichlet_dofs()), and A_dir is a solver as described in HarmonicSpace (nullptr if not available).
+/** The space H of discrete A-harmonic functions on a subdomain (the overlapping subdomain of a rank or a local
+ *  subdomain), with its outermost layer as the boundary: the indices i with layer[i] == layers. A_sub is the
+ *  restriction of A to the subdomain, dirichlet are its Dirichlet dofs, sorted (see overlapping_dirichlet_dofs()), and
+ *  A_dir is a solver as described in HarmonicSpace (nullptr if not available).
  */
 template <class T>
-HarmonicSpace<T> subdomain_harmonic_space(const Overlap& ovlp, std::shared_ptr<const Mat<T>> A_ovlp, std::vector<Index> dirichlet, std::shared_ptr<Solver<T>> A_dir)
+HarmonicSpace<T> subdomain_harmonic_space(std::span<const int> layer, int layers, std::shared_ptr<const Mat<T>> A_sub, std::vector<Index> dirichlet, std::shared_ptr<Solver<T>> A_dir)
 {
   // Find the subdomain boundary indices (without the dirichlet dofs)
   std::vector<Index> boundary;
-  boundary.reserve(ovlp.layer.size() - ovlp.n_original); // This is a (quite generous) upper bound
-  for (std::size_t i = 0; i < ovlp.layer.size(); ++i)
-    if (ovlp.layer[i] == ovlp.layers) boundary.push_back(static_cast<Index>(i));
+  for (std::size_t i = 0; i < layer.size(); ++i)
+    if (layer[i] == layers) boundary.push_back(static_cast<Index>(i));
   std::ranges::sort(boundary);
 
   // Remove dofs from boundary that are also Dirichlet dofs
@@ -172,7 +171,7 @@ HarmonicSpace<T> subdomain_harmonic_space(const Overlap& ovlp, std::shared_ptr<c
   });
   boundary.erase(iter, boundary.end());
 
-  return HarmonicSpace<T>(std::move(A_ovlp), std::move(boundary), std::move(dirichlet), std::move(A_dir));
+  return HarmonicSpace<T>(std::move(A_sub), std::move(boundary), std::move(dirichlet), std::move(A_dir));
 }
 
 /* Enforces x in H with Lagrange multipliers mu, one per interior dof, i.e. solves the saddle point eigenproblem
@@ -191,6 +190,13 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_saddle_point(const Dune::Parame
   const Index n_interior = std::ssize(H.interior());
   const Index n_x = n_interior + std::ssize(H.boundary());
   const Index n_big = n_x + n_interior; // (n_interior + n_boundary) + n_interior  (upper block + lower block)
+
+  auto& log = Logger::get();
+  logger::debug_all("{}saddle point assembly: {} interior, {} boundary, {} unknowns", log.diagnostic_prefix(), n_interior, H.boundary().size(), n_big);
+  log.diagnostic("saddle point/interior dofs", n_interior);
+  log.diagnostic("saddle point/boundary dofs", H.boundary().size());
+  log.diagnostic("saddle point/dofs", n_big);
+  log.record_memory("before saddle point assembly");
 
   // Position of every dof in the saddle point system, -1 for the Dirichlet dofs
   std::vector<Index> map(n, -1);
@@ -240,6 +246,10 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_saddle_point(const Dune::Parame
   auto rhs = B->create_like(rhs_pattern);
   for_each_entry(b, false, [&](Index r, Index col, T v) { rhs->add_values(std::span(&r, 1), std::span(&col, 1), std::span(&v, 1)); });
   rhs->assemble();
+  logger::debug_all("{}saddle point assembled: lhs nnz={}, rhs nnz={}", log.diagnostic_prefix(), lhs_pattern.nnz(), rhs_pattern.nnz());
+  log.diagnostic("saddle point/lhs nnz", lhs_pattern.nnz());
+  log.diagnostic("saddle point/rhs nnz", rhs_pattern.nnz());
+  log.record_memory("after saddle point assembly");
 
   auto eigensolver = create_eigensolver<T>(config.sub("eigensolver"), lhs, rhs);
   eigensolver->solve();
@@ -248,7 +258,7 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_saddle_point(const Dune::Parame
   const auto big = eigensolver->vectors();
   auto vectors = std::shared_ptr<MultiVec<T>>(A->create_domain_multivector(big->cols()));
   {
-    const auto big_view = std::as_const(*big).host_view(read);
+    const auto big_view = big->host_view(read);
     auto view = vectors->host_view(write);
 
     const std::size_t m_big = n_big;
@@ -407,8 +417,8 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_basis(const Dune::ParameterTree
   Matrix Z(n_boundary, nev);
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Eigensolver", "solve")};
-    const auto at = std::as_const(*At).host_view(read);
-    const auto bt = std::as_const(*Bt).host_view(read);
+    const auto at = At->host_view(read);
+    const auto bt = Bt->host_view(read);
     Matrix Bm = Eigen::Map<const Matrix>(bt.data(), n_boundary, n_boundary);
     Matrix S = Eigen::Map<const Matrix>(at.data(), n_boundary, n_boundary) + Bm;
     const int n = static_cast<int>(n_boundary);

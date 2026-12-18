@@ -493,6 +493,70 @@ public:
     stats_.emplace_back(name, value);
   }
 
+  // Detailed setup statistics are optional. Reading /proc and computing extra residuals affect timings.
+  void set_diagnostics(bool enabled) { diagnostics_ = enabled; }
+  bool diagnostics() const { return diagnostics_; }
+
+  // Distinguish e.g. the factors of fine/0, coarse space/0/Lanczos and coarse correction on the same rank.
+  // Like ScopedLog, this assumes setup is sequential within each rank. Existing event and stat names are unchanged.
+  // The scope appends "name/" (and "index/") to the prefix of diagnostic(), and its destructor restores the prefix of
+  // the enclosing scope.
+  class DiagnosticScope {
+  public:
+    explicit DiagnosticScope(std::string_view name, std::optional<std::size_t> index = {})
+        : prefix_(Logger::get().diagnostic_prefix_)
+        , size_(prefix_.size())
+    {
+      prefix_ += name;
+      prefix_ += '/';
+      if (index) prefix_ += std::to_string(*index) + "/";
+    }
+    ~DiagnosticScope() { prefix_.resize(size_); } // cuts off what the constructor appended
+
+    DiagnosticScope(const DiagnosticScope&) = delete;
+    DiagnosticScope& operator=(const DiagnosticScope&) = delete;
+
+  private:
+    std::string& prefix_;
+    std::size_t size_;
+  };
+
+  const std::string& diagnostic_prefix() const { return diagnostic_prefix_; }
+
+  void diagnostic(std::string_view name, double value)
+  {
+    if (diagnostics_) set_stat(diagnostic_prefix_ + std::string(name), value);
+  }
+
+  // A snapshot of live resident memory and the process high-water mark so far. Neither is a phase-local peak.
+  void record_memory(std::string_view phase)
+  {
+    if (!diagnostics_) return;
+    const auto key = std::format("memory/{}/", phase);
+    double peak = max_rss_mb();
+    std::optional<double> rss;
+#ifdef __linux__
+    // Read VmHWM and VmRSS from the same snapshot. ru_maxrss sometimes lags behind VmRSS.
+    std::ifstream status("/proc/self/status");
+    for (std::string field; status >> field;) {
+      if (field == "VmHWM:" || field == "VmRSS:") {
+        double kb;
+        if (!(status >> kb)) break;
+        if (field == "VmHWM:") peak = kb / 1024.;
+        else rss = kb / 1024.;
+      }
+      std::string rest;
+      std::getline(status, rest);
+    }
+#endif
+    diagnostic(key + "max rss [MB]", peak);
+    if (rss) {
+      diagnostic(key + "rss [MB]", *rss);
+      logger::debug_all("{}{}: RSS {:.1f} MiB, peak {:.1f} MiB", diagnostic_prefix_, phase, *rss, peak);
+    }
+    else logger::debug_all("{}{}: peak {:.1f} MiB", diagnostic_prefix_, phase, peak);
+  }
+
   /** Writes the total time and number of calls of every event and the values of set_stat() of every rank to a JSON file
    *  (on rank 0 of comm), together with the peak memory (maximum resident set size) of every rank:
    *
@@ -727,6 +791,8 @@ private:
   // Storage for families with stable pointers (deque never invalidates pointers to existing elements)
   std::deque<Family> families;
 
+  bool diagnostics_ = false;
+  std::string diagnostic_prefix_;
   bool phase_barriers_ = false;                          ///< see set_phase_barriers()
   std::vector<std::pair<std::string, double>> stats_;    ///< see set_stat(), in the order of the first call
 };

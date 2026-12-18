@@ -162,7 +162,7 @@ TestSuite test_host_views()
     for (const auto& value : view) sum += value;
     t.check(std::abs(sum - (a.sum() - a(2) + T(42))) <= Real<T>(1e-4) * (1 + std::abs(sum)), "iterating over a host view");
 
-    t.checkThrow<Error>([&] { auto second = std::as_const(v).host_view(ddm::read); }, "second host view");
+    t.checkThrow<Error>([&] { auto second = v.host_view(ddm::read); }, "second host view");
     t.checkThrow<Error>([&] { (void)v.dot(w); }, "dot() with an open host view");
     t.checkThrow<Error>([&] { w.axpy(T(1), v); }, "axpy() with an open host view of the argument");
     t.checkNoThrow([&] { (void)v.size(); }, "size() with an open host view");
@@ -219,7 +219,7 @@ TestSuite test_column_views()
 
   // The column views and their multivector share one storage, of which only one host view can be open
   {
-    const auto view = std::as_const(*X).host_view(ddm::read);
+    const auto view = X->host_view(ddm::read);
     t.checkThrow<Error>([&] { c *= T(1); }, "using a column view while a host view of its multivector is open");
   }
   {
