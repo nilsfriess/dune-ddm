@@ -18,6 +18,8 @@ namespace ddm {
 /** A part of the overlapping subdomain of an Overlap, e.g. a ring along its boundary. Matrices and vectors on a region
  *  are numbered by the region: region index r is the subdomain index subdomain_index(r). The region indices are in the
  *  same order as their subdomain indices.
+ *
+ *  @ingroup subdomains
  */
 class Region {
 public:
@@ -120,6 +122,8 @@ private:
 
 /** A local subdomain, i.e. one of several subdomains on one rank: a region of the rank's overlapping index set and the
  *  layer of each of its indices.
+ *
+ *  @ingroup subdomains
  */
 struct LocalSubdomain {
   Region region;          ///< the indices of the local subdomain in the overlapping index set
@@ -139,6 +143,8 @@ struct LocalSubdomain {
  *     original indices, so the extension does not leave the overlapping index set.
  *
  *  With parts == 1, the result is the whole overlapping subdomain with the layers of ovlp.
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, const Overlap& ovlp, int parts)
@@ -231,6 +237,8 @@ std::shared_ptr<LocalMat<T>> extract_submatrix(const LocalMat<T>& A, const HostC
 /** Returns the restriction of A to the region r: the rows and columns of the indices in r, numbered by r. A is a
  *  matrix on the overlapping subdomain r was created for, the result has the same type. The backend of A must support
  *  host_csr(). This copies all entries of A, so for many regions of the same matrix use submatrices().
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const Region& r)
@@ -241,6 +249,8 @@ std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const Region& r)
 
 /** Returns submatrix(A, sd.region) for every local subdomain sd in subdomains, in the same order. The entries of A are
  *  copied once for all of them, so the cost grows with the size of A plus the sizes of the regions.
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 std::vector<std::shared_ptr<LocalMat<T>>> submatrices(const LocalMat<T>& A, std::span<const LocalSubdomain> subdomains)

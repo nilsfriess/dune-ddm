@@ -35,6 +35,8 @@ namespace ddm {
  *
  *  An eigensolver is created with create_eigensolver(). To add one, derive from this class, implement do_solve(),
  *  values() and vectors(), and register a factory with register_eigensolver().
+ *
+ *  @ingroup eigensolvers
  */
 template <class T>
 class Eigensolver {
@@ -208,10 +210,12 @@ private:
 };
 
 /// The Registry of the eigensolver types. A factory receives the config and the matrices A and B.
+/// @ingroup extending
 template <class T>
 using EigensolverRegistry = Registry<std::shared_ptr<Eigensolver<T>>, std::shared_ptr<const LocalMat<T>>, std::shared_ptr<const LocalMat<T>>>;
 
 /// Registers an eigensolver type
+/// @ingroup extending
 template <class T>
 void register_eigensolver(std::string name, typename EigensolverRegistry<T>::Factory factory)
 {
@@ -221,6 +225,8 @@ void register_eigensolver(std::string name, typename EigensolverRegistry<T>::Fac
 /** Creates the eigensolver of type `config["type"]` for `A x = lambda B x`.
  *
  *  The type defaults to `spectra`. `A` and `B` must have the same backend. See Eigensolver for the config.
+ *
+ *  @ingroup eigensolvers
  */
 template <class T>
 std::shared_ptr<Eigensolver<T>> create_eigensolver(const Dune::ParameterTree& config, std::shared_ptr<const LocalMat<T>> A, std::shared_ptr<const LocalMat<T>> B)

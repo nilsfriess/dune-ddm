@@ -24,6 +24,8 @@ namespace ddm {
  *      if (0 <= j && j < n) pattern.add(i, j);
  *  pattern.finalize();
  *  @endcode
+ *
+ *  @ingroup linalg
  */
 class Pattern {
 public:

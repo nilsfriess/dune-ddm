@@ -46,6 +46,8 @@ namespace ddm {
  *                        matrix)
  *  - subdomain_solver:   config of the solver for A_i (see create_subproblem_solver(), default: exact solve)
  *  - subdomain_prec:     config of the preconditioner of that solver (see create_subproblem_solver())
+ *
+ *  @ingroup precs
  */
 template <class T>
 class SchwarzPrec final : public Prec<T> {

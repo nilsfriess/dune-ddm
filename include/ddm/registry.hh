@@ -17,6 +17,8 @@ namespace ddm {
  *
  *  The create_*() functions call it, so users only need to call it before they access a registry directly. Safe to
  *  call more than once.
+ *
+ *  @ingroup extending
  */
 void initialize();
 
@@ -31,6 +33,8 @@ void initialize();
  *  backend, the factory for that backend is preferred, and the one for any backend is the fallback. This lets e.g.
  *  `type = ilu` pick the implementation that matches the backend of the matrix, and lets a backend provide a
  *  specialized version of a generic implementation.
+ *
+ *  @ingroup extending
  */
 template <class Result, class... Args>
 class Registry {

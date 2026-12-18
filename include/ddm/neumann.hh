@@ -37,6 +37,8 @@ inline constexpr int neumann_values_tag = 122;
  *  blocks of its own elements. The constructor collects the blocks of our neighbours that lie inside of our overlapping
  *  subdomain, once. They are kept as separate blocks (not summed up), so that the Neumann matrix of any region can then
  *  be built without communication, see matrix().
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 class NeumannAssembler {

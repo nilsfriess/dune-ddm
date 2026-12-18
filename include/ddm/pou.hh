@@ -28,6 +28,8 @@ namespace ddm {
  *  Config (read directly from config, so the caller passes the subtree of the partition of unity):
  *  - layers: k, 1 <= k <= ovlp.layers (default ovlp.layers). With k < ovlp.layers, the partition of unity only lives
  *            on the inner layers, e.g. to use the outer ones as oversampling layers.
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 std::vector<Vec<T>> partition_of_unity(const Dune::ParameterTree& config, const Overlap& ovlp, std::span<const LocalSubdomain> subdomains, const LocalMat<T>& A_ovlp)

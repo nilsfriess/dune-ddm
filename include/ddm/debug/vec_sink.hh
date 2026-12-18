@@ -23,6 +23,7 @@ VecSinkImpl<T>& vec_sink_impl()
 }
 
 /// The rank whose subdomain vectors are passed to the sink, or -1 if no sink is installed
+/// @ingroup utilities
 template <class T>
 int vec_sink_debug_rank()
 {
@@ -32,6 +33,7 @@ int vec_sink_debug_rank()
 }
 
 /// Passes `v` to the sink under the name `name`. Does nothing if no sink is installed.
+/// @ingroup utilities
 template <class T>
 void add_vec_to_sink(std::string_view name, const Vec<T>& v)
 {
@@ -40,6 +42,7 @@ void add_vec_to_sink(std::string_view name, const Vec<T>& v)
 }
 
 /// Whether a sink is installed
+/// @ingroup utilities
 template <class T>
 bool has_vec_sink()
 {
@@ -78,6 +81,8 @@ bool has_vec_sink()
  *  \code{.cpp}
  *    if (debug::has_vec_sink<T>()) debug::add_vec_to_sink("pou", pou);
  *  \endcode
+ *
+ *  @ingroup utilities
  */
 template <class T>
 class VecSink {

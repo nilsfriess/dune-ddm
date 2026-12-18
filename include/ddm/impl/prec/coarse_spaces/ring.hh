@@ -111,6 +111,8 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const RingLay
  *  - extension_solver: config of the solver for the extension from_ring (see create_subproblem_solver(), default:
  *                      exact solve)
  *  - extension_prec:   config of the preconditioner of that solver (see create_subproblem_solver())
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A, bool harmonic)

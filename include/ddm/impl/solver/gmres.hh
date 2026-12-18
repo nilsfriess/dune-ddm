@@ -12,6 +12,8 @@
 #include <utility>
 
 namespace ddm {
+/// Restarted GMRES (`type = gmres`), with ISTL's RestartedGMResSolver
+/// @ingroup solvers
 template <class T>
 class GMResSolver final : public Solver<T> {
   using DuneSolver = Dune::RestartedGMResSolver<Vec<T>, Vec<T>>;

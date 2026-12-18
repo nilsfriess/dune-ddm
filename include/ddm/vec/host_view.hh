@@ -1,6 +1,9 @@
 #pragma once
 
 namespace ddm {
+/// @addtogroup linalg
+/// @{
+
 /** How a host view (see MultiVec::host_view() and Vec::host_view()) accesses the data.
  *
  *  For backends that keep their data in device memory, this decides what has to be copied.
@@ -24,4 +27,6 @@ inline constexpr read_t read{};
 inline constexpr write_t write{};
 /// Selects a host view for reading and writing
 inline constexpr read_write_t read_write{};
+
+/// @}
 } // namespace ddm

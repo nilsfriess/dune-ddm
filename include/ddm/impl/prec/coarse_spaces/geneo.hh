@@ -30,6 +30,8 @@ namespace ddm {
  *  Config:
  *  - eigensolver: config of the eigensolver (see create_eigensolver()), the same for every local subdomain
  *  - neumann_mat: config of the Neumann matrix
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 std::shared_ptr<CoarseSpace<T>> geneo_coarse_space(const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A)

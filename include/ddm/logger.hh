@@ -9,6 +9,7 @@
 
 /**
  * @defgroup Logging Performance Logging
+ * @ingroup utilities
  * @brief Utilities for performance monitoring and logging in MPI parallel programs.
  *
  * This module provides:

@@ -15,6 +15,7 @@ template <class T>
 class MultiVec;
 
 /// How the received values are combined with the values in the vector, see ExchangePlan::unpack()
+/// @ingroup parallel
 enum class ReductionOperation : std::uint8_t {
   None,     ///< the received values overwrite them
   Addition, ///< the received values are added to them
@@ -25,6 +26,8 @@ enum class ReductionOperation : std::uint8_t {
  *  It holds the per-peer message buffers in the memory space of the vector and moves the values between the vector and
  *  these buffers. It is created by MultiVec::make_exchange_plan() for a multivector with one column (the multivector of
  *  a Vec). The MPI communication itself is done by the caller.
+ *
+ *  @ingroup parallel
  */
 template <class T>
 class ExchangePlan {
@@ -52,6 +55,7 @@ protected:
 
 /// An exchange plan that accesses the vector through host views, so it works for every backend. The buffers live in
 /// host memory.
+/// @ingroup parallel
 template <class T>
 class HostExchangePlan final : public ExchangePlan<T> {
   using Buffers = typename ExchangePlan<T>::Buffers;

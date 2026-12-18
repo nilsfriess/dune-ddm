@@ -73,6 +73,8 @@ namespace ddm {
  *  - solver, prec: config of the solver for A - sigma B, see create_subproblem_solver() (default: exact solve)
  *  ncv is raised to nev + blocksize if it is smaller, so that a restart leaves room for at least one more block. With a
  *  threshold, nev_max is lowered to the size of the problem minus twice the block size if it is larger.
+ *
+ *  @ingroup eigensolvers
  */
 template <class T>
 class LanczosEigensolver final : public Eigensolver<T> {

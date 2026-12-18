@@ -17,6 +17,8 @@ namespace ddm {
  *  the entries of its vectors on its local subdomain, they are zero everywhere else. The basis of the rank is all
  *  blocks side by side: first the vectors of block 0, then those of block 1, and so on. Every block has at least one
  *  vector. With one subdomain per rank, there is a single block that covers the whole overlapping index set.
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 struct CoarseSpace {

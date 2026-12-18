@@ -23,6 +23,7 @@ template <class T>
 class IstlMultiVec;
 
 /// The ISTL multivector behind `X`. Only valid if `X.backend()` is BackendId::istl.
+/// @ingroup istl_backend
 template <class T>
 IstlMultiVec<T>& as_istl(MultiVec<T>& X)
 {
@@ -30,6 +31,7 @@ IstlMultiVec<T>& as_istl(MultiVec<T>& X)
 }
 
 /// The ISTL multivector behind `X`. Only valid if `X.backend()` is BackendId::istl.
+/// @ingroup istl_backend
 template <class T>
 const IstlMultiVec<T>& as_istl(const MultiVec<T>& X)
 {
@@ -38,6 +40,7 @@ const IstlMultiVec<T>& as_istl(const MultiVec<T>& X)
 
 /// The ISTL multivector behind `v`, whose data() are the entries of `v`. Only valid if `v.backend()` is
 /// BackendId::istl.
+/// @ingroup istl_backend
 template <class T>
 IstlMultiVec<T>& as_istl(Vec<T>& v)
 {
@@ -46,12 +49,15 @@ IstlMultiVec<T>& as_istl(Vec<T>& v)
 
 /// The ISTL multivector behind `v`, whose data() are the entries of `v`. Only valid if `v.backend()` is
 /// BackendId::istl.
+/// @ingroup istl_backend
 template <class T>
 const IstlMultiVec<T>& as_istl(const Vec<T>& v)
 {
   return as_istl(v.multivec());
 }
 
+/// The multivector of the ISTL backend (`type = istl`): the entries in host memory, column by column, see data()
+/// @ingroup istl_backend
 template <class T>
 class IstlMultiVec final : public MultiVec<T> {
 public:

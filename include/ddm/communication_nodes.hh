@@ -7,6 +7,8 @@ namespace ddm {
  *
  *  Every rank describes each of its local indices by one CommunicationNodes. Indices on different ranks with the same
  *  `gid` are copies of the same global index, and all ranks must agree on its owner.
+ *
+ *  @ingroup parallel
  */
 struct CommunicationNodes {
   int rank;         ///< the MPI rank of the owner of the index

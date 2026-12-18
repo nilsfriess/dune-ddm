@@ -29,6 +29,8 @@ namespace ddm {
  *
  *  To add a solver, derive from this class, implement do_solve() and do_info(), and register a factory with
  *  register_solver(). The public functions check their arguments before they call the implementation.
+ *
+ *  @ingroup solvers
  */
 template <class T>
 class Solver {
@@ -228,10 +230,12 @@ private:
 };
 
 /// The Registry of the solver types. A factory receives the config, the matrix and the preconditioner.
+/// @ingroup extending
 template <class T>
 using SolverRegistry = Registry<std::shared_ptr<Solver<T>>, std::shared_ptr<const Mat<T>>, std::shared_ptr<Prec<T>>>;
 
 /// Registers a solver type that works for any backend
+/// @ingroup extending
 template <class T>
 void register_solver(std::string name, typename SolverRegistry<T>::Factory factory)
 {
@@ -240,6 +244,8 @@ void register_solver(std::string name, typename SolverRegistry<T>::Factory facto
 
 /** Registers a solver type that is only used for matrices of the given backend. It takes precedence over one with the
  *  same name that is registered for any backend.
+ *
+ *  @ingroup extending
  */
 template <class T>
 void register_solver(std::string name, BackendId backend, typename SolverRegistry<T>::Factory factory)
@@ -251,6 +257,8 @@ void register_solver(std::string name, BackendId backend, typename SolverRegistr
  *
  *  The type defaults to `gmres`. `P` may be `nullptr` for an unpreconditioned solver, and is usually made with
  *  create_prec(). The solver reads its own options from `config`, see Solver for those of all solvers.
+ *
+ *  @ingroup solvers
  */
 template <class T>
 std::shared_ptr<Solver<T>> create_solver(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P = nullptr)
@@ -266,6 +274,8 @@ std::shared_ptr<Solver<T>> create_solver(const Dune::ParameterTree& config, std:
  *
  *  Unlike create_solver(), the default is an exact solve with the LU decomposition of the backend of `A`: the solver
  *  type defaults to `direct` and, if the solver is `direct`, the preconditioner type to `lu`.
+ *
+ *  @ingroup solvers
  */
 template <class T>
 std::shared_ptr<Solver<T>> create_subproblem_solver(const Dune::ParameterTree& solver_config, const Dune::ParameterTree& prec_config, std::shared_ptr<const Mat<T>> A)

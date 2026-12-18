@@ -16,6 +16,12 @@
 #include <utility>
 
 namespace ddm {
+/** The sparse LU factorisation of UMFPACK (`type = umfpack`), the default of `type = lu`. Sequential matrices only.
+ *
+ *  apply_transposed() solves with `A^T`, or `A^H` for complex T.
+ *
+ *  @ingroup lu
+ */
 template <class T>
 class UMFPACKPrec final : public Prec<T> {
 public:
@@ -91,6 +97,7 @@ private:
 };
 
 /// UMFPACK does not support float, so this specialization throws when it is constructed
+/// @ingroup lu
 template <>
 class UMFPACKPrec<float> final : public Prec<float> {
 public:

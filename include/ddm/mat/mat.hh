@@ -37,6 +37,8 @@ namespace ddm {
  *  Config:
  *  - `type`:          the type of the local matrix (default `istl`)
  *  - `record_values`: record the element matrices, see set_record_values() (default false)
+ *
+ *  @ingroup linalg
  */
 template <class T>
 class Mat final : public Dune::LinearOperator<Vec<T>, Vec<T>> {
@@ -266,6 +268,8 @@ private:
  *
  *  The pattern must be finalized. `comm` may be `nullptr` for a sequential matrix. Collective if `comm` is not
  *  `nullptr`. See Mat for the config.
+ *
+ *  @ingroup linalg
  */
 template <class T>
 std::shared_ptr<Mat<T>> create_mat(const Dune::ParameterTree& config, const Pattern& pattern, std::shared_ptr<Communication> comm = nullptr)

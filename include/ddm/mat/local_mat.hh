@@ -19,6 +19,7 @@
 namespace ddm {
 /// The entries of a matrix in CSR form in host memory: the entries of row `i` are at the positions
 /// [`row_ptr[i]`, `row_ptr[i + 1]`) of `cols` and `values`.
+/// @ingroup linalg
 template <class T>
 struct HostCsr {
   std::vector<Index> row_ptr;
@@ -34,6 +35,8 @@ struct HostCsr {
  *  The public functions check their arguments and then call the corresponding do_*() function, so implementations can
  *  rely on valid arguments. To add a backend, derive from this class, implement its pure virtual functions, and
  *  register a factory with register_local_mat().
+ *
+ *  @ingroup linalg
  */
 template <class T>
 class LocalMat {
@@ -249,10 +252,12 @@ private:
 };
 
 /// The Registry of the local matrix types. A factory receives the config and the finalized pattern.
+/// @ingroup extending
 template <class T>
 using LocalMatRegistry = Registry<std::shared_ptr<LocalMat<T>>, const Pattern&>;
 
 /// Registers a local matrix type
+/// @ingroup extending
 template <class T>
 void register_local_mat(std::string name, typename LocalMatRegistry<T>::Factory factory)
 {
@@ -260,6 +265,7 @@ void register_local_mat(std::string name, typename LocalMatRegistry<T>::Factory 
 }
 
 /// Creates a local matrix of type `config["type"]` (default `istl`) with the given pattern, which must be finalized
+/// @ingroup linalg
 template <class T>
 std::shared_ptr<LocalMat<T>> create_local_mat(const Dune::ParameterTree& config, const Pattern& pattern)
 {
@@ -270,6 +276,7 @@ std::shared_ptr<LocalMat<T>> create_local_mat(const Dune::ParameterTree& config,
 
 /// `A + alpha * B` as a new matrix of the same type as `A`, on the union of both patterns. Both matrices must be
 /// assembled, and their backend must support host_csr().
+/// @ingroup linalg
 template <class T>
 std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T>& B)
 {
@@ -301,6 +308,8 @@ std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T
  *
  *  The matrix has the type `config["type"]` if it is set, otherwise the type of `like`, so that it has the same
  *  backend.
+ *
+ *  @ingroup linalg
  */
 template <class T>
 std::shared_ptr<LocalMat<T>> create_local_mat_like(const Dune::ParameterTree& config, const Pattern& pattern, const LocalMat<T>& like)

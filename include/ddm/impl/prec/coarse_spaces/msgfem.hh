@@ -50,6 +50,8 @@ namespace ddm {
  *  - inner_product: subdomain | ring (default subdomain), see above. ring only works with method two_sided
  *  - ring_solver:   only with inner_product ring, see detail::solve_harmonic_gevp_two_sided_ring()
  *  - ring_prec:     only with inner_product ring, see detail::solve_harmonic_gevp_two_sided_ring()
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A)

@@ -31,6 +31,8 @@ namespace ddm {
  *
  *  The index set is e.g. the overlapping subdomain or a Region of it. A function u is in H if `(A u)_i = 0` for the
  *  interior dofs and `u_i = 0` for the Dirichlet dofs. The boundary dofs are free.
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 class HarmonicSpace {
@@ -469,6 +471,8 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_basis(const Dune::ParameterTree
  *                 H.can_project(), see solve_harmonic_gevp_two_sided() for what two_sided computes
  *  - eigensolver: config of the eigensolver (see create_eigensolver()); basis uses a dense solver and only reads nev
  *                 and print_eigenvalues
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 std::shared_ptr<MultiVec<T>> solve_harmonic_gevp(const Dune::ParameterTree& config, std::shared_ptr<const LocalMat<T>> A, std::shared_ptr<const LocalMat<T>> B, const HarmonicSpace<T>& H)

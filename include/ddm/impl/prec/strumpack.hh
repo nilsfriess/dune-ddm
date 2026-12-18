@@ -85,6 +85,8 @@ inline bool is_mpi_root()
  *   - sp_Krylov_solver = direct: one solve per apply, so the preconditioner is a fixed linear operator. STRUMPACK's
  *     default refines iteratively, or runs GMRES with compression.
  *   - sp_quiet: verbose output only when requested, and then only from rank 0.
+ *
+ *  @ingroup lu
  */
 template <class T>
 class StrumpackPrec final : public Prec<T> {

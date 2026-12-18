@@ -26,6 +26,7 @@
 
 namespace ddm {
 /// An overlapping index set, as created by extend_overlap()
+/// @ingroup subdomains
 struct Overlap {
   std::shared_ptr<Communication> comm; ///< communication on the overlapping index set
   std::vector<int> layer;              ///< for every overlapping index: 0 for the original ones, k for the ones added in round k
@@ -306,6 +307,8 @@ inline Overlap extend_overlap(const Communication& comm, const Pattern& graph, i
  *  create_local_mat_like(): without a type, it has the type of A's local matrix). Collective.
  *
  *  ovlp must have been created from A's communication. The local matrix of A must support host_csr().
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 std::shared_ptr<LocalMat<T>> overlapping_matrix(const Dune::ParameterTree& config, const Mat<T>& A, const Overlap& ovlp)

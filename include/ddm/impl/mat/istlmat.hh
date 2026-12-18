@@ -18,18 +18,24 @@ namespace ddm {
 template <class T>
 class IstlMat;
 
+/// The ISTL matrix behind `A`. Only valid if `A.backend()` is BackendId::istl.
+/// @ingroup istl_backend
 template <class T>
 IstlMat<T>& as_istl(LocalMat<T>& A)
 {
   return static_cast<IstlMat<T>&>(A);
 }
 
+/// The ISTL matrix behind `A`. Only valid if `A.backend()` is BackendId::istl.
+/// @ingroup istl_backend
 template <class T>
 const IstlMat<T>& as_istl(const LocalMat<T>& A)
 {
   return static_cast<const IstlMat<T>&>(A);
 }
 
+/// The local matrix of the ISTL backend (`type = istl`): an ISTL BCRSMatrix in host memory that shares the pattern
+/// @ingroup istl_backend
 template <class T>
 class IstlMat final : public LocalMat<T> {
 public:

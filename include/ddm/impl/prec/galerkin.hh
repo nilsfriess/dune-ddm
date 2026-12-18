@@ -291,6 +291,8 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
  *  - prec:   config of the preconditioner of that solver (see create_subproblem_solver())
  *  - save_vectors: number of basis vectors of the debug rank that are passed to the debug vector sink (see
  *            debug::VecSink, default -1: none)
+ *
+ *  @ingroup precs
  */
 template <class T>
 class CoarseCorrection final : public Prec<T> {

@@ -22,6 +22,8 @@
 namespace ddm {
 /** What the coarse spaces need from the fine level, i.e. from the one-level Schwarz preconditioner (see SchwarzPrec).
  *  Entry j of the vectors belongs to local subdomain j (see partition_matrix_with_overlap()).
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 struct FineLevel {

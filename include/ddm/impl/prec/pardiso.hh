@@ -39,6 +39,8 @@ namespace ddm {
  *  fixed linear operator. PARDISO still refines twice when it had to perturb pivots.
  *
  *  apply_transposed() solves with A^T, or A^H for complex T (like UMFPACK).
+ *
+ *  @ingroup lu
  */
 template <class T>
 class PardisoPrec final : public Prec<T> {

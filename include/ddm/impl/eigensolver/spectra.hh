@@ -183,6 +183,8 @@ inline std::string_view to_string(Spectra::CompInfo info)
  *  The shifted matrix A - sigma B is solved with create_subproblem_solver(), configured by the subtrees "solver" and
  *  "prec" (default: exact solve). Runs on the host, so the matrices must support host_csr(). A threshold is not
  *  supported, see LanczosEigensolver for that. See Eigensolver for the other parameters.
+ *
+ *  @ingroup eigensolvers
  */
 template <class T>
 class SpectraEigensolver final : public Eigensolver<T> {

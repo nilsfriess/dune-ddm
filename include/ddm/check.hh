@@ -43,10 +43,14 @@ constexpr void ignore_unused(Ts&&...) noexcept
 
 /** Checks an assertion that reveals a bug in the library if it fails. Prints the message, formatted with std::format(),
  *  and calls std::abort() if `cond` is false.
+ *
+ *  @ingroup utilities
  */
 #define DDM_ASSERT(cond, ...) ::ddm::detail::assert_impl(__FILE__, __LINE__, (cond), __VA_ARGS__)
 
 /** Checks for an error that the caller can make. Throws a Dune::InvalidStateException with the message, formatted with
  *  std::format(), if `cond` is false.
+ *
+ *  @ingroup utilities
  */
 #define DDM_CHECK(cond, ...) ::ddm::detail::check_impl(__FILE__, __LINE__, (cond), __VA_ARGS__)

@@ -22,6 +22,8 @@ namespace ddm {
  *
  *  comm must not be used concurrently for other messages with the same tag, because we receive from any source. When
  *  the function returns, all messages of this call have been received, so consecutive calls cannot interfere.
+ *
+ *  @ingroup parallel
  */
 template <class U>
 std::map<int, std::vector<U>> sparse_exchange(MPI_Comm comm, int tag, const std::map<int, std::vector<U>>& send)

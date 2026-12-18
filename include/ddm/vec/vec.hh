@@ -17,6 +17,7 @@
 
 namespace ddm {
 /// The host view of a vector is the host view of its multivector
+/// @ingroup linalg
 template <class U>
 using HostView = MultiVecHostView<U>;
 
@@ -32,6 +33,8 @@ using HostView = MultiVecHostView<U>;
  *
  *  The data can be accessed through host_view(). While a view is open, the vector cannot be used otherwise, and only
  *  one view can be open at a time.
+ *
+ *  @ingroup linalg
  */
 template <class T>
 class Vec {
@@ -207,6 +210,8 @@ private:
  *
  *  Writes to it change the column, and it must not outlive `X`. Assigning a vector to it copies the vector into the
  *  column, assigning it to a vector copies the column (see Vec).
+ *
+ *  @ingroup linalg
  */
 template <class T>
 Vec<T> column(MultiVec<T>& X, Index j)
@@ -218,6 +223,7 @@ template <class T>
 class ConstColumn;
 
 /// A read-only view of column `j` of `X`, see ConstColumn
+/// @ingroup linalg
 template <class T>
 ConstColumn<T> column(const MultiVec<T>& X, Index j);
 
@@ -226,6 +232,8 @@ ConstColumn<T> column(const MultiVec<T>& X, Index j);
  *  It can be passed wherever a `const Vec<T>&` is expected (use `*c` or `c->` otherwise), and like a Vec view it must
  *  not outlive the multivector. It can neither be copied nor moved, so the view inside never ends up in a non-const
  *  Vec: copying the vector gives an owning copy.
+ *
+ *  @ingroup linalg
  */
 template <class T>
 class ConstColumn {
@@ -260,6 +268,7 @@ ConstColumn<T> column(const MultiVec<T>& X, Index j)
 
 /// A zero vector of size `n` with the same backend as `X`. For example, it can hold the coefficients of a linear
 /// combination of the columns of `X`.
+/// @ingroup linalg
 template <class T>
 Vec<T> create_vector(const MultiVec<T>& X, Index n)
 {
@@ -268,10 +277,12 @@ Vec<T> create_vector(const MultiVec<T>& X, Index n)
 
 /// The Registry of the vector types. A factory receives the config and the size, and returns the multivector with one
 /// column of the vector.
+/// @ingroup extending
 template <class T>
 using VecRegistry = Registry<std::unique_ptr<MultiVec<T>>, Index>;
 
 /// Registers a vector type
+/// @ingroup extending
 template <class T>
 void register_vec(std::string name, typename VecRegistry<T>::Factory factory)
 {
@@ -281,6 +292,8 @@ void register_vec(std::string name, typename VecRegistry<T>::Factory factory)
 /** Creates a zero vector of size `n` and type `config["type"]` (default `istl`).
  *
  *  Vectors that are used with a matrix are easier to get from the matrix, see Mat::create_vectors().
+ *
+ *  @ingroup linalg
  */
 template <class T>
 Vec<T> create_vec(const Dune::ParameterTree& config, Index n)

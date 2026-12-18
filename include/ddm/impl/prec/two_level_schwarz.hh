@@ -40,6 +40,8 @@ namespace ddm {
  *  - coarse:            config of the coarse correction (see CoarseCorrection)
  *  - coarse_space:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
  *                       ring_coarse_space())
+ *
+ *  @ingroup precs
  */
 template <class T>
 class TwoLevelSchwarzPrec final : public Prec<T> {

@@ -32,6 +32,8 @@ class MultiVec;
  *  auto view = x.host_view(ddm::write);
  *  for (std::size_t i = 0; i < view.size(); ++i) view[i] = i;
  *  @endcode
+ *
+ *  @ingroup linalg
  */
 template <class U>
 class MultiVecHostView {
@@ -147,6 +149,8 @@ private:
  *  except for operations that work entry by entry if the output and the input are the same columns.
  *
  *  To add a backend, derive from this class and implement its private virtual functions.
+ *
+ *  @ingroup linalg
  */
 template <class T>
 class MultiVec {

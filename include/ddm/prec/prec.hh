@@ -24,6 +24,8 @@ namespace ddm {
  *
  *  To add a preconditioner, derive from this class, implement do_apply(), do_update() and do_info(), and register a
  *  factory with register_prec(). The public functions check their arguments before they call the implementation.
+ *
+ *  @ingroup precs
  */
 template <class T>
 class Prec : public Dune::Preconditioner<Vec<T>, Vec<T>> {
@@ -156,10 +158,12 @@ private:
 };
 
 /// The Registry of the preconditioner types. A factory receives the config and the matrix.
+/// @ingroup extending
 template <class T>
 using PrecRegistry = Registry<std::shared_ptr<Prec<T>>, std::shared_ptr<const Mat<T>>>;
 
 /// Registers a preconditioner type that works for any backend
+/// @ingroup extending
 template <class T>
 void register_prec(std::string name, typename PrecRegistry<T>::Factory factory)
 {
@@ -168,6 +172,8 @@ void register_prec(std::string name, typename PrecRegistry<T>::Factory factory)
 
 /** Registers a preconditioner type that is only used for matrices of the given backend. It takes precedence over one
  *  with the same name that is registered for any backend.
+ *
+ *  @ingroup extending
  */
 template <class T>
 void register_prec(std::string name, BackendId backend, typename PrecRegistry<T>::Factory factory)
@@ -179,6 +185,8 @@ void register_prec(std::string name, BackendId backend, typename PrecRegistry<T>
  *
  *  The type defaults to `none`, i.e. no preconditioning. The preconditioner reads its own options from `config`. If a
  *  type is registered for the backend of `A` (see register_prec()), that implementation is used.
+ *
+ *  @ingroup precs
  */
 template <class T>
 std::shared_ptr<Prec<T>> create_prec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)

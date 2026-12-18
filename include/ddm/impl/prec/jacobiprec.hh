@@ -9,6 +9,8 @@
 #include <utility>
 
 namespace ddm {
+/// The Jacobi preconditioner (`type = jacobi`): divides by the diagonal of the global matrix, or by 1 where it is zero
+/// @ingroup precs
 template <class T>
 class JacobiPrec final : public Prec<T> {
 public:

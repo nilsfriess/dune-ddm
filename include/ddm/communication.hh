@@ -220,6 +220,8 @@ private:
  *  A started exchange cannot be abandoned: it is collective, so every rank has to reach the wait.
  *  In particular, an exception thrown between the call and the wait completes the exchange from the
  *  destructor while unwinding, which deadlocks unless the other ranks get there as well.
+ *
+ *  @ingroup parallel
  */
 class Exchange {
 public:
@@ -280,6 +282,8 @@ private:
  *
  * The vectors passed here must have one entry per entry of the roots array, and their element type
  * must have a `Dune::MPITraits` specialisation.
+ *
+ *  @ingroup parallel
  */
 class Communication {
   struct Communicator {
