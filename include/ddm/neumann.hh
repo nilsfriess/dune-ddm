@@ -7,18 +7,28 @@
 #include "ddm/mat/mat.hh"
 #include "ddm/overlap.hh"
 #include "ddm/region.hh"
+#include "ddm/sparse_exchange.hh"
 
 #include <algorithm>
 #include <cstddef>
 #include <dune/common/parametertree.hh>
+#include <map>
 #include <memory>
+#include <mpi.h>
 #include <numeric>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace ddm {
+namespace detail {
+// Tags for the three exchanges in the constructor of NeumannAssembler. Consecutive sparse_exchange() calls need
+// different tags: a rank can still be receiving the messages of one call when a neighbour already sends the next ones.
+inline constexpr int neumann_sizes_tag = 120;
+inline constexpr int neumann_positions_tag = 121;
+inline constexpr int neumann_values_tag = 122;
+} // namespace detail
+
 /** Builds Neumann matrices on regions of our overlapping subdomain, e.g. the whole subdomain, a ring along its boundary
  *  or a local subdomain.
  *
@@ -50,70 +60,63 @@ public:
     const auto& shared = pattern.reduction_indices();
     MPI_Comm mpi_comm = pattern.communicator();
 
-    // Our blocks only contain original indices. A block goes to a peer if the peer shares all of its dofs with us. The
-    // dofs are sent as positions in send_idx: by contract of the Communication class, the peer's recv_idx is ordered
-    // in the same way, so indexing its recv_idx with them gives the dofs in the peer's numbering.
+    // shared[peer].send_idx are the indices of the overlapping index set that we share with the peer, and
+    // shared[peer].recv_idx are the same indices in the same order (the order is by owner and global id, so both ranks
+    // agree on it). Position k in our send_idx for the peer is therefore the same dof as position k in the peer's
+    // recv_idx for us, and we send dofs as such positions.
     //
-    // exchange_flat_lists() sends one list per index in send_idx. A block is sent with the list of its first dof: the
-    // dof list is the number of dofs followed by their positions, the value list the values of the block. The receiver
-    // only needs the blocks, not the index whose list they came with.
+    // An element block goes to a peer if the peer shares all of its dofs with us. For every peer, we send three lists:
+    // the number of dofs of every block, the positions of their dofs and their values.
     //
-    // pos[i] = k if send_idx[k] == i for the current peer, -1 if i is not shared with it. It is filled for one peer at
-    // a time and reset afterwards.
+    // pos[i] = k if send_idx[k] == i for the current peer, -1 if i is not shared with it. It is filled for one peer at a
+    // time and reset afterwards. Our element blocks only contain original indices, so pos only has entries for them, and
+    // the indices in send_idx that were added by the overlap (those >= n_original) are skipped.
+    std::map<int, std::vector<Index>> sizes_out;
+    std::map<int, std::vector<Index>> positions_out;
+    std::map<int, std::vector<T>> values_out;
     std::vector<Index> pos(n_original, -1);
-    std::unordered_map<int, detail::FlatLists<Index>> dofs_out;
-    std::unordered_map<int, detail::FlatLists<T>> values_out;
     for (const auto& [peer, idx] : shared) {
       for (std::size_t k = 0; k < idx.send_idx.size(); ++k)
         if (idx.send_idx[k] < n_original) pos[idx.send_idx[k]] = static_cast<Index>(k);
 
-      std::vector<std::vector<Index>> dof_lists(idx.send_idx.size());
-      std::vector<std::vector<T>> value_lists(idx.send_idx.size());
+      auto& sizes = sizes_out[peer];
+      auto& positions = positions_out[peer];
+      auto& values = values_out[peer];
       for (std::size_t b = 0; b < element_blocks->size(); ++b) {
         const auto dofs = element_blocks->dofs(b);
-        bool send = !dofs.empty();
-        for (auto d : dofs) send = send && pos[d] >= 0;
-        if (!send) continue;
+        if (!std::ranges::all_of(dofs, [&](Index d) { return pos[d] >= 0; })) continue;
 
-        auto& dof_list = dof_lists[pos[dofs[0]]];
-        dof_list.push_back(std::ssize(dofs));
-        for (auto d : dofs) dof_list.push_back(pos[d]);
-        const auto values = element_blocks->values(b);
-        value_lists[pos[dofs[0]]].insert(value_lists[pos[dofs[0]]].end(), values.begin(), values.end());
+        sizes.push_back(std::ssize(dofs));
+        for (auto d : dofs) positions.push_back(pos[d]);
+        const auto block_values = element_blocks->values(b);
+        values.insert(values.end(), block_values.begin(), block_values.end());
       }
 
       for (auto i : idx.send_idx)
         if (i < n_original) pos[i] = -1;
-
-      // One list per index in send_idx, also for the ones without blocks: the peer expects as many lists as it has
-      // indices in recv_idx
-      auto& d = dofs_out[peer];
-      auto& v = values_out[peer];
-      for (std::size_t k = 0; k < idx.send_idx.size(); ++k) {
-        d.counts.push_back(static_cast<int>(dof_lists[k].size()));
-        d.data.insert(d.data.end(), dof_lists[k].begin(), dof_lists[k].end());
-        v.counts.push_back(static_cast<int>(value_lists[k].size()));
-        v.data.insert(v.data.end(), value_lists[k].begin(), value_lists[k].end());
-      }
     }
 
-    // The lists of a peer, concatenated, are its blocks one after the other, so they can be read without the counts
-    const auto dofs_in = detail::exchange_flat_lists(mpi_comm, shared, dofs_out);
-    const auto values_in = detail::exchange_flat_lists(mpi_comm, shared, values_out);
+    const auto sizes_in = sparse_exchange(mpi_comm, detail::neumann_sizes_tag, sizes_out);
+    const auto positions_in = sparse_exchange(mpi_comm, detail::neumann_positions_tag, positions_out);
+    const auto values_in = sparse_exchange(mpi_comm, detail::neumann_values_tag, values_out);
+
+    // Indexing our recv_idx for the peer with the received positions gives the dofs in the overlapping index set
     std::vector<Index> dofs;
-    for (const auto& [peer, in] : dofs_in) {
+    for (const auto& [peer, sizes] : sizes_in) {
       const auto& recv_idx = shared.at(peer).recv_idx;
-      const auto& values = values_in.at(peer).data;
-      std::size_t v = 0;
-      for (std::size_t k = 0; k < in.data.size();) {
-        const auto n = static_cast<std::size_t>(in.data[k++]);
+      const auto& positions = positions_in.at(peer);
+      const auto& values = values_in.at(peer);
+      std::size_t p = 0; // the next entry of positions
+      std::size_t v = 0; // the next entry of values
+      for (auto size : sizes) {
+        const auto n = static_cast<std::size_t>(size);
+        DDM_ASSERT(p + n <= positions.size() && v + n * n <= values.size(), "NeumannAssembler: peer {} sent fewer dofs or values than its block sizes need", peer);
         dofs.clear();
-        for (std::size_t m = 0; m < n; ++m) dofs.push_back(recv_idx[in.data[k++]]);
-        DDM_ASSERT(v + n * n <= values.size(), "NeumannAssembler: peer {} sent fewer values than its blocks need", peer);
-        received_.add(dofs, std::span(values.data() + v, n * n));
+        for (std::size_t m = 0; m < n; ++m) dofs.push_back(recv_idx[positions[p++]]);
+        received_.add(dofs, std::span(values).subspan(v, n * n));
         v += n * n;
       }
-      DDM_ASSERT(v == values.size(), "NeumannAssembler: peer {} sent {} values, but its blocks need {}", peer, values.size(), v);
+      DDM_ASSERT(p == positions.size() && v == values.size(), "NeumannAssembler: peer {} sent more dofs or values than its block sizes need", peer);
     }
   }
 
@@ -177,7 +180,10 @@ private:
   // Block id: our blocks are 0, ..., n - 1 (n = A_->element_blocks()->size()), the received ones n, n + 1, ... Both kinds
   // are numbered by the overlapping index set: our blocks only contain original indices, which have the same number in
   // the overlapping index set.
-  std::size_t n_blocks() const { return A_->element_blocks()->size() + received_.size(); }
+  std::size_t n_blocks() const
+  {
+    return A_->element_blocks()->size() + received_.size();
+  }
 
   std::span<const Index> block_dofs(std::size_t id) const
   {
