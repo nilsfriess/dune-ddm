@@ -1,5 +1,6 @@
-# Builds the unit tests of dune-ddm and runs them (ctest -L ddm). The GitLab repository is mirrored to GitHub with all
-# branches, so this runs for every push to GitLab.
+# Builds dune-ddm with its examples and unit tests, then runs the unit tests (ctest -L ddm) and the example runs from the
+# `// RUN:` lines in the examples (ctest -L examples, see examples/CMakeLists.txt). The GitLab repository is mirrored to
+# GitHub with all branches, so this runs for every push to GitLab.
 #
 # The job runs in a Debian container with GCC 14 (logger.hh includes <print>), CMake >= 3.25 (the superbuild), OpenMPI
 # and BLAS/LAPACK. The DUNE modules, METIS, ParMETIS, SuiteSparse, Eigen and Spectra come from the submodules.
@@ -40,8 +41,12 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDM_DEPS_JOBS=4 -DMPIEXEC_PREFLAGS=--oversubscribe
 
-      - name: Build the tests
-        run: cmake --build build --target build_ddm_tests --parallel 4
+      # all builds every example, also those without RUN lines, so that they at least compile
+      - name: Build the examples and the tests
+        run: cmake --build build --target all build_ddm_tests --parallel 4
 
       - name: Run the tests
         run: ctest --test-dir build -L ddm --output-on-failure
+
+      - name: Run the examples
+        run: ctest --test-dir build -L examples --output-on-failure --parallel 4
