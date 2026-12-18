@@ -40,13 +40,10 @@
 // height 1 work without changes here. The 3D mesh is not in the repository, data/fins.geo has the command to make it, also
 // for finer meshes (about 200 elements per rank or more are enough for a good partition).
 //
-// The options are read from the ini files in -config and the command line, see read_config() in run.hh. ex9.ini in
-// examples/ini/ documents the options of the problem, the files in examples/ini/methods/ choose the preconditioner.
+// The flow, the setup and the solve are timed as the events Run/flow, Run/setup and Run/solve.
+// Library timings cover the whole run, including the solve for psi.
 //
-// The flow, the setup and the solve are timed as the events Run/flow, Run/setup and Run/solve. The events of the library
-// (e.g. PARDISO/factorize) are sums over the whole run, so they also contain the solve for psi.
-//
-// Example: mpirun -np 16 ./ex9 -config "examples/ini/ex9.ini examples/ini/methods/msgfem_ring.ini"
+// Example: mpirun -np 4 ./ex9 -config examples/ini/methods/geneo.ini -flow.prec.type schwarz
 
 #include "ddm/debug/vec_sink.hh"
 #include "examples/assembly.hh"
@@ -55,7 +52,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <ddm/logger.hh>
 #include <ddm/mat/mat.hh>
 #include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
@@ -73,7 +69,7 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
-#include <exception>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -95,16 +91,18 @@ using Grid = Dune::UGGrid<dim>;
 // Reads the mesh on rank 0 and distributes it. fins gets the ids of the elements of the coarse mesh that are fins, on
 // all ranks: the global ids of UGGrid stay the same when the elements move to other ranks.
 using Fins = std::unordered_set<Grid::GlobalIdSet::IdType>;
-std::unique_ptr<Grid> make_grid(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, Fins& fins)
+void make_grid(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid, Fins& fins)
 {
   constexpr int fin_tag = 2; // the physical group in the mesh
+
+  const auto mesh = config.get("grid.mesh", std::format("{}/fins_{}d.msh", DDM_DATA_DIR, dim));
+  if (helper.rank() == 0) DDM_CHECK(std::filesystem::is_regular_file(mesh), "Missing mesh '{}'. Set -grid.mesh to a Gmsh file or generate it with data/fins.geo", mesh);
 
   Dune::GridFactory<Grid> factory;
   std::vector<int> boundary_tags;
   std::vector<int> tags;
-  if (helper.rank() == 0)
-    Dune::GmshReader<Grid>::read(factory, config.get("grid.mesh", std::format("{}/fins_{}d.msh", DDM_DATA_DIR, dim)), boundary_tags, tags, /*verbose=*/false, /*insertBoundarySegments=*/false);
-  std::unique_ptr<Grid> grid = factory.createGrid();
+  if (helper.rank() == 0) Dune::GmshReader<Grid>::read(factory, mesh, boundary_tags, tags, /*verbose=*/false, /*insertBoundarySegments=*/false);
+  grid = factory.createGrid();
 
   const auto gv = grid->leafGridView();
   std::vector<Fins::value_type> ids;
@@ -119,7 +117,6 @@ std::unique_ptr<Grid> make_grid(const Dune::ParameterTree& config, const Dune::M
 
   grid->loadBalance(Dune::ParMetisGridPartitioner<Grid::LeafGridView>::partition(gv, helper), 0);
   grid->globalRefine(config.get("grid.refine", 1));
-  return grid;
 }
 
 // The coefficients, all of them are constant on every element. They are stored by the index in the leaf grid view, not in
@@ -219,10 +216,12 @@ void constrain(const GFS& gfs, Dune::PDELab::Backend::Vector<GFS, double>& marke
   }
 }
 
-void run(const Dune::ParameterTree& config, const Grid& grid, const Fins& fins)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
   using RF = double;
-  const auto gv = grid.leafGridView();
+  Fins fins;
+  make_grid(config, helper, grid, fins);
+  const auto gv = grid->leafGridView();
   const auto& comm_world = gv.comm();
 
   // All functions use the same space, the linear finite elements on the elements of this rank
@@ -247,7 +246,7 @@ void run(const Dune::ParameterTree& config, const Grid& grid, const Fins& fins)
     auto ancestor = e;
     while (ancestor.hasFather()) ancestor = ancestor.father();
     auto& element = elements[gv.indexSet().index(e)];
-    element.fin = fins.contains(grid.globalIdSet().id(ancestor));
+    element.fin = fins.contains(grid->globalIdSet().id(ancestor));
     element.kappa = element.fin ? 1 : kappa_background;
     if (!element.fin) air += e.geometry().volume();
   }
@@ -410,18 +409,5 @@ void run(const Dune::ParameterTree& config, const Grid& grid, const Fins& fins)
 
 int main(int argc, char** argv)
 {
-  // UGGrid destruction is collective, so the grid must outlive the catch block, see ex2
-  std::unique_ptr<Grid> grid;
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    const auto config = ddm::examples::read_config(argc, argv);
-    Fins fins;
-    grid = make_grid(config, helper, fins);
-    run(config, *grid, fins);
-    grid.reset();
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    return ddm::examples::abort_on_error(e);
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }

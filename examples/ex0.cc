@@ -23,18 +23,17 @@
 
 #include "examples/assembly.hh"
 #include "examples/pdelab_communication.hh"
+#include "examples/run.hh"
 
 #include <array>
 #include <cmath>
 #include <ddm/debug/vec_sink.hh>
-#include <ddm/logger.hh>
 #include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
 #include <ddm/vec/vec.hh>
 #include <dune/common/fvector.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
-#include <dune/common/parametertreeparser.hh>
 #include <dune/grid/io/file/vtk/vtkwriter.hh>
 #include <dune/grid/uggrid.hh>
 #include <dune/grid/utility/parmetisgridpartitioner.hh>
@@ -43,8 +42,6 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
-#include <exception>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -52,6 +49,9 @@
 #include <vector>
 
 namespace {
+constexpr int dim = 2;
+using Grid = Dune::UGGrid<dim>;
+
 // Parameters for the diffusion equation with variable coefficient; Homogeneous Dirichlet conditions everywhere,
 // source term f = 1 everywhere. The coefficient has n horizontal strips of height 1/n (option -problem.channels,
 // default 8). Each strip has one channel in the middle. A channel is 1/(4n) high and goes from x = 1/8 to x = 7/8.
@@ -97,16 +97,15 @@ private:
   int channels_;
 };
 
-void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
+void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
 {
-  constexpr int dim = 2;
   using RF = double;
 
   // Step 1: Make a grid of 64 x 64 squares on the unit square. The option -grid.cells changes the number of squares.
   // ParMETIS divides the grid between the MPI ranks. The elements of a rank are the subdomain of that rank. The
   // preconditioner adds the overlap to the subdomains.
   const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{64, 64});
-  auto grid = Dune::StructuredGridFactory<Dune::UGGrid<dim>>::createCubeGrid({0., 0.}, {1., 1.}, cells);
+  grid = Dune::StructuredGridFactory<Grid>::createCubeGrid({0., 0.}, {1., 1.}, cells);
   const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
@@ -194,18 +193,5 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper)
 
 int main(int argc, char** argv)
 {
-  try {
-    const auto& helper = Dune::MPIHelper::instance(argc, argv);
-    Dune::ParameterTree config;
-    Dune::ParameterTreeParser::readOptions(argc, argv, config);
-
-    run(config, helper);
-
-    // Show the time that each part of the library used
-    Logger::get().report(MPI_COMM_WORLD);
-  }
-  catch (std::exception& e) {
-    std::cout << e.what() << "\n";
-    return 1;
-  }
+  return ddm::examples::run_example<Grid>(argc, argv, run);
 }
