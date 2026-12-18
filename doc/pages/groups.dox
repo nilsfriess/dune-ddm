@@ -1,8 +1,11 @@
+// The topics are written inside namespace ddm, so that doxygen links the names of the library without
+// the ddm:: prefix.
+namespace ddm {
 /** @defgroup linalg Matrices and vectors
  *  @brief The distributed matrix Mat, the vectors Vec and MultiVec, and how they are built.
  *
  *  A Mat is the sum of one LocalMat per rank, built from a Pattern with create_mat(). Vectors come from the matrix
- *  (Mat::create_vectors()) or from create_vec(). The backends implement LocalMat and MultiVec, see BackendId.
+ *  (Mat::create_vectors()) or from create_vec(). The backends implement LocalMat and MultiVec, see #BackendId.
  */
 
 /** @defgroup istl_backend ISTL backend
@@ -59,3 +62,4 @@
 /** @defgroup utilities Logging, checks and debugging
  *  @brief Performance logging, run-time checks, and tools to look inside the library.
  */
+} // namespace ddm

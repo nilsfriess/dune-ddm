@@ -1,0 +1,74 @@
+// The pages are written inside namespace ddm, so that doxygen links the names of the library without
+// the ddm:: prefix.
+namespace ddm {
+/** @mainpage dune-ddm
+
+dune-ddm implements domain decomposition preconditioners with spectral coarse spaces, for robust preconditioning of
+the linear systems that arise from finite element discretisations of multiscale PDEs. It is built on
+[DUNE](https://www.dune-project.org/) and runs in parallel with MPI.
+
+- @subpage configuration "Configuration": how the config is organised, and which `type` selects which class.
+- @ref config "Configuration reference": the keys of every class.
+- @subpage md_README "Building and running": how to build the library and run the examples and the tests.
+- [Topics](topics.html): the classes and functions, grouped by what they do.
+
+# How the pieces fit together
+
+A program sets up four things. `examples/ex0.cc` shows all of them, with PDELab doing the finite element assembly
+(see `examples/assembly.hh`).
+
+1. **The parallel layout.** Every rank numbers the dofs of its part of the mesh locally, so a dof on the boundary
+   between two ranks exists on both. For every local dof, a CommunicationNodes gives the rank that owns it and its
+   global id, and a Communication built from them exchanges the values of the shared dofs.
+2. **The matrix.** A Pattern holds the sparsity pattern in local numbering. create_mat() makes a Mat from it, and
+   Mat::add_values() adds the element matrices. The global matrix is the sum of the local ones (see Mat).
+3. **The preconditioner and the solver.** create_prec() and create_solver() make them from a config. The `type` key of
+   each config subtree selects the implementation.
+4. **The solve.** Solver::solve() solves `A x = b` for vectors that are consistent, i.e. every rank holding a dof has
+   the same value for it.
+
+```cpp
+// nodes[i] = {owner rank, global id} of the local dof i
+std::vector<ddm::CommunicationNodes> nodes(n);
+auto comm = std::make_shared<ddm::Communication>(MPI_COMM_WORLD, nodes);
+
+ddm::Pattern pattern(n, n);
+// pattern.add(i, j) for every pair of local dofs i, j that are coupled
+pattern.finalize();
+
+auto A = ddm::create_mat<double>(config.sub("mat"), pattern, comm);
+// A->add_values(dofs, dofs, element_matrix) for every element
+A->assemble();
+A->zero_rows(dirichlet_dofs);
+
+auto P = ddm::create_prec<double>(config.sub("prec"), A);
+auto solver = ddm::create_solver<double>(config.sub("solver"), A, P);
+auto [x, b] = A->create_vectors();
+// fill b
+solver->solve(b, x);
+```
+
+Here `config` is a `Dune::ParameterTree`, for example this one for the two-level Schwarz preconditioner with the
+GenEO coarse space:
+
+```ini
+[mat]
+record_values = true # GenEO needs the element matrices
+
+[prec]
+type = tlschwarz
+coarse_space_type = geneo
+
+[solver]
+type = gmres
+reduction = 1e-8
+```
+
+# Adding an implementation
+
+Each family of types (local matrices, vectors, preconditioners, solvers, eigensolvers) has a Registry that maps the
+`type` names to factories, and initialize() registers the built-in types. To add one, derive from the base class
+(e.g. Prec), implement its private virtual `do_*()` functions, and register a factory (e.g. with register_prec()).
+See the topic @ref extending.
+*/
+} // namespace ddm

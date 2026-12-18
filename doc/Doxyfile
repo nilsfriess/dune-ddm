@@ -29,8 +29,8 @@ OUTPUT_LANGUAGE        = English
 #---------------------------------------------------------------------------
 # Input
 #---------------------------------------------------------------------------
-# doc/pages holds the documentation that belongs to no header, e.g. of the
-# namespaces.
+# doc/pages holds the documentation that belongs to no header: the main page,
+# the configuration guide, the topics and the namespaces.
 INPUT                  = README.md \
                          include/ddm \
                          doc/pages
@@ -38,15 +38,16 @@ RECURSIVE              = YES
 FILE_PATTERNS          = *.hh *.md *.dox
 # Emacs lock files (.#name.hh) are dangling symlinks that match *.hh.
 EXCLUDE_PATTERNS       = .#*
-USE_MDFILE_AS_MAINPAGE = README.md
 
 # Sources that @include / @snippet can pull code from.
 EXAMPLE_PATH           = examples
 EXAMPLE_RECURSIVE      = NO
 
 # Show header paths as users include them: ddm/vec/vec.hh, so a class page
-# reads `#include <ddm/vec/vec.hh>`.
-STRIP_FROM_PATH        = include
+# reads `#include <ddm/vec/vec.hh>`. Doxygen strips the longest matching
+# prefix; the project root (.) gives the other files short names, e.g. the
+# page md_README of README.md.
+STRIP_FROM_PATH        = include .
 STRIP_FROM_INC_PATH    = include
 
 #---------------------------------------------------------------------------
@@ -86,6 +87,8 @@ JAVADOC_AUTOBRIEF      = YES
 QT_AUTOBRIEF           = NO
 # Keeps "e.g. " and "i.e. " from ending the brief description, see the file.
 INPUT_FILTER           = "sed -E -f doc/brief.sed"
+# Retitles the README, see the file.
+FILTER_PATTERNS        = "*/README.md=sed -E -f doc/readme.sed"
 MULTILINE_CPP_IS_BRIEF = NO
 INHERIT_DOCS           = YES
 MARKDOWN_SUPPORT       = YES
@@ -136,6 +139,9 @@ GENERATE_LATEX         = NO
 GENERATE_XML           = NO
 SEARCHENGINE           = YES
 HTML_DYNAMIC_SECTIONS  = YES
+# The order of the navigation: overview, topics and guides before the
+# generated class and file lists.
+LAYOUT_FILE            = doc/DoxygenLayout.xml
 
 # Render \f$ ... \f$ formulas with MathJax rather than by shelling out to
 # latex. MathJax knows amsmath commands such as \operatorname and \text, which

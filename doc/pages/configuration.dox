@@ -1,0 +1,62 @@
+// The pages are written inside namespace ddm, so that doxygen links the names of the library without
+// the ddm:: prefix.
+namespace ddm {
+/** @page configuration Configuration
+
+The library takes its settings from a `Dune::ParameterTree`, of which create_mat(), create_prec() and create_solver()
+each get a subtree.
+
+Every object reads its own keys from the subtree it is given, and passes subtrees of it on to the objects it creates;
+keys that are not set take their default. The examples read the tree from the INI files given with
+`-config` and then from the command line, which takes precedence: `-prec.type tlschwarz` sets the key `type` of the
+subtree `prec`.
+
+# The tree
+
+The `type` key of a subtree selects the class. In the examples, with the two-level Schwarz preconditioner, the tree
+looks like this:
+
+```
+mat                        Mat: type, record_values
+prec                       TwoLevelSchwarzPrec (type = tlschwarz): coarse_space_type, coarse_mode, overlap
+├── pou                    the partition of unity, see partition_of_unity()
+├── fine                   SchwarzPrec, the fine level: variant, local_subdomains, eliminate_boundary
+│   ├── subdomain_solver   the solver of the subdomain problems, an exact solve by default
+│   └── subdomain_prec     its preconditioner
+├── coarse_space           the coarse space that coarse_space_type selects
+│   └── eigensolver        Eigensolver: type, nev, threshold, shift
+└── coarse                 CoarseCorrection
+    ├── solver             the solver of the coarse problem, an exact solve by default
+    └── prec               its preconditioner
+solver                     Solver: type, reduction, maxit, verbosity
+```
+
+The @ref config "configuration reference" lists the keys of every class.
+
+# Types
+
+| Subtree                         | `type`      | Class                                                                          |
+|---------------------------------|-------------|--------------------------------------------------------------------------------|
+| `mat`                           | `istl`      | IstlMat (default)                                                              |
+| `prec`                          | `none`      | NonePrec (default)                                                             |
+|                                 | `jacobi`    | JacobiPrec                                                                     |
+|                                 | `ilu`       | IstlILUPrec                                                                    |
+|                                 | `lu`        | the LU factorisation of the backend: UMFPACKPrec, or StrumpackPrec for `float` if available |
+|                                 | `umfpack`   | UMFPACKPrec                                                                    |
+|                                 | `pardiso`   | PardisoPrec, if dune-ddm was built with MKL                                    |
+|                                 | `strumpack` | StrumpackPrec, if dune-ddm was built with STRUMPACK                            |
+|                                 | `schwarz`   | SchwarzPrec                                                                    |
+|                                 | `tlschwarz` | TwoLevelSchwarzPrec                                                            |
+| `solver`                        | `gmres`     | GMResSolver (default)                                                          |
+|                                 | `direct`    | DirectSolver                                                                   |
+| `prec.coarse_space.eigensolver` | `spectra`   | SpectraEigensolver (default)                                                   |
+|                                 | `lanczos`   | LanczosEigensolver                                                             |
+
+The coarse space is not chosen by a `type` key but by `coarse_space_type` in the subtree of TwoLevelSchwarzPrec:
+`nicolaides`, `geneo`, `msgfem`, `geneo_ring` or `msgfem_ring`, see the topic @ref coarse_spaces.
+
+The solvers of subproblems (`fine.subdomain_solver`, `coarse.solver`, the shifted solves of the eigensolvers) are made
+with create_subproblem_solver(). Unlike the top-level `solver`, their type defaults to `direct` with the
+preconditioner `lu`, an exact solve.
+*/
+} // namespace ddm
