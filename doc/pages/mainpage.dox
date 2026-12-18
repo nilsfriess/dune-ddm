@@ -7,9 +7,74 @@ dune-ddm implements domain decomposition preconditioners with spectral coarse sp
 the linear systems that arise from finite element discretisations of multiscale PDEs. It is built on
 [DUNE](https://www.dune-project.org/) and runs in parallel with MPI.
 
+# Quick start
+
+You need CMake 3.25 or newer, a C++20 compiler, MPI, BLAS and LAPACK. Clone the repository with its submodules and
+build the first example. The first CMake run also builds the bundled dependencies (METIS, SuiteSparse, ...).
+
+```sh
+git clone --recurse-submodules --shallow-submodules <repo-url> dune-ddm
+cd dune-ddm
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target ex0 -j 4
+```
+
+The example `ex0` solves a diffusion problem on the unit square whose coefficient is 10⁶ in eight thin channels and 1
+everywhere else. Solve it on 4 MPI ranks with GMRES and the two-level Schwarz preconditioner with the GenEO coarse
+space:
+
+```sh
+mpirun -np 4 build/examples/ex0 -config examples/ini/methods/geneo.ini -solver.verbosity 2
+```
+
+GMRES prints the norm of the preconditioned residual in every iteration (a table of timings follows):
+
+```
+=== Dune::RestartedGMResSolver
+ Iter          Defect            Rate
+    0          1.80047
+    1        0.0177927       0.00988227
+    2       0.00285431          0.16042
+    3      0.000548644         0.192216
+    4      0.000178699         0.325711
+    5      3.86184e-05         0.216109
+    6      8.18358e-06         0.211909
+    7      1.90681e-06         0.233004
+    8      6.29065e-07         0.329904
+    9      1.49449e-07         0.237572
+   10      4.87036e-08         0.325889
+   11      2.25369e-08         0.462735
+   12      7.19422e-09          0.31922
+=== rate=0.199587, T=0.00130969, TIT=0.000109141, IT=12
+```
+
+Now use the MS-GFEM coarse space instead, with the same number of eigenvectors per subdomain (16):
+
+```sh
+mpirun -np 4 build/examples/ex0 -config examples/ini/methods/msgfem.ini -solver.verbosity 2
+```
+
+```
+=== Dune::RestartedGMResSolver
+ Iter          Defect            Rate
+    0          1.79752
+    1       0.00171615      0.000954737
+    2      5.97378e-05        0.0348091
+    3      4.01637e-06        0.0672334
+    4      2.18086e-07        0.0542991
+    5       1.2402e-08        0.0568674
+=== rate=0.0233219, T=0.000625132, TIT=0.000125026, IT=5
+```
+
+GMRES needs 5 iterations instead of 12. Options on the command line override the INI file. With 8 eigenvectors
+(`-prec.coarse_space.eigensolver.nev 8`), GenEO needs 15 iterations and MS-GFEM 10; with 32, GenEO still needs 11 and
+MS-GFEM only 4.
+
+# Where to go next
+
 - @subpage configuration "Configuration": how the config is organised, and which `type` selects which class.
 - @ref config "Configuration reference": the keys of every class.
-- @subpage md_README "Building and running": how to build the library and run the examples and the tests.
+- @subpage md_README "Building and running": the other examples, their options, and the tests.
 - [Topics](topics.html): the classes and functions, grouped by what they do.
 
 # How the pieces fit together
