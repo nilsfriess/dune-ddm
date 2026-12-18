@@ -266,4 +266,12 @@ int main(int argc, char** argv)
 }
 
 // Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -config examples/ini/methods/ras.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -output.json results.json -timing.diagnostics true -timing.barriers true -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem.ini -prec.fine.local_subdomains 2 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.threshold 0.01 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_projected.ini -problem.velocity_scale 0 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_saddle_point.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_ring.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ring_method.ini -grid.cells "32 32"

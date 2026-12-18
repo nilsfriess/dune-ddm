@@ -374,4 +374,10 @@ int main(int argc, char** argv)
 }
 
 // Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -config examples/ini/methods/nicolaides.ini -problem.coefficient channels -grid.cells "8 8 8"
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "8 8 8"
+// RUN: -config examples/ini/methods/geneo.ini -problem.coefficient skyscrapers -problem.velocity_scale 0 -grid.cells "8 8 8"
+// RUN: -config examples/ini/methods/msgfem.ini -grid.cells "8 8 8"
+// RUN: -config examples/ini/methods/msgfem.ini -problem.coefficient random -grid.cells "4 4 4" -grid.refine 1 -output.json results.json
+// RUN: -config examples/ini/methods/msgfem_ring.ini -grid.cells "8 8 8"
+// RUN: -config examples/ini/methods/msgfem_ring.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.threshold 0.01 -grid.cells "8 8 8"
