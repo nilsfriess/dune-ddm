@@ -15,8 +15,8 @@ namespace ddm {
  *
  *  The vectors are stored in blocks, one per local subdomain (see partition_matrix_with_overlap()). A block only holds
  *  the entries of its vectors on its local subdomain, they are zero everywhere else. The basis of the rank is all
- *  blocks side by side: first the vectors of block 0, then those of block 1, and so on. With one subdomain per rank,
- *  there is a single block that covers the whole overlapping index set.
+ *  blocks side by side: first the vectors of block 0, then those of block 1, and so on. Every block has at least one
+ *  vector. With one subdomain per rank, there is a single block that covers the whole overlapping index set.
  */
 template <class T>
 struct CoarseSpace {
@@ -65,6 +65,7 @@ private:
     for (std::size_t b = 0; b < blocks.size(); ++b) {
       const auto& block = blocks[b];
       DDM_CHECK(block.vectors != nullptr, "CoarseSpace: block {} has no vectors", b);
+      DDM_CHECK(block.vectors->cols() > 0, "CoarseSpace: block {} has no basis vectors", b);
       DDM_CHECK(!block.covers_all() || blocks.size() == 1, "CoarseSpace: a block that covers the whole overlapping index set must be the only one");
       const auto rows = block.covers_all() ? n : std::ssize(block.indices);
       DDM_CHECK(block.vectors->rows() == rows, "CoarseSpace: block {} has {} rows, but {} indices", b, block.vectors->rows(), rows);

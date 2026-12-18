@@ -111,7 +111,7 @@ void find_common(const typename CoarseSpace<T>::Block& a, const typename CoarseS
 template <class T>
 void copy_rows(const MultiVec<T>& src, std::span<const Index> src_rows, MultiVec<T>& dst, std::span<const Index> dst_rows, Index first_col)
 {
-  if (src_rows.empty() || src.cols() == 0) return;
+  if (src_rows.empty()) return;
   auto tmp = src.create_multivector(std::ssize(src_rows), src.cols());
   src.pack_rows(src_rows, *tmp);
   dst.unpack_rows(*tmp, dst_rows, first_col);
@@ -244,21 +244,16 @@ CoarseRows<T> coarse_matrix_rows(std::span<const LocalMat<T>* const> A_blocks, c
     DDM_CHECK(A_j.rows() == W.rows() && A_j.cols() == W.rows(), "coarse_matrix_rows: matrix {} is {}x{}, but block {} has {} rows", j, A_j.rows(), A_j.cols(), j, W.rows());
 
     auto& row_block = rows.blocks.emplace_back();
-    if (W.cols() == 0) {
-      row_block.values = W.create_multivector(0, 0);
-      continue;
-    }
-
     std::vector<Group> groups;
     for (const auto& [peer, nb] : neighbours.peers) {
       Group g{nb.global_offset, nb.rows.get(), {}, {}};
       find_in_block<T>(cs.blocks[j], nb.indices, g.dst_rows, g.src_rows);
-      if (!g.dst_rows.empty() && nb.m > 0) groups.push_back(std::move(g));
+      if (!g.dst_rows.empty()) groups.push_back(std::move(g));
     }
     for (std::size_t k = 0; k < cs.blocks.size(); ++k) {
       Group g{block_offset[k], cs.blocks[k].vectors.get(), {}, {}};
       find_common<T>(cs.blocks[j], cs.blocks[k], g.dst_rows, g.src_rows);
-      if (!g.dst_rows.empty() && g.src->cols() > 0) groups.push_back(std::move(g));
+      if (!g.dst_rows.empty()) groups.push_back(std::move(g));
     }
     std::ranges::sort(groups, {}, &Group::global_offset);
 
@@ -387,7 +382,6 @@ private:
     for (std::size_t b = 0; b < cs_->blocks.size(); ++b) {
       const auto& block = cs_->blocks[b];
       auto& buffer = buffers_[b];
-      if (block.vectors->cols() == 0) continue;
       if (block.covers_all()) block.vectors->dot(d_->multivec(), buffer.c->multivec());
       else {
         d_->multivec().pack_rows(block.indices, buffer.d->multivec());
@@ -405,7 +399,6 @@ private:
     for (std::size_t b = 0; b < cs_->blocks.size(); ++b) {
       const auto& block = cs_->blocks[b];
       auto& buffer = buffers_[b];
-      if (block.vectors->cols() == 0) continue;
       c_->multivec().pack_rows(buffer.coarse_rows, buffer.c->multivec());
       if (block.covers_all()) block.vectors->mult(buffer.c->multivec(), x_->multivec()); // the only block
       else {

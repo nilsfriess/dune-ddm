@@ -113,7 +113,7 @@ inline Region ring_region(std::span<const int> ring_layer, int max_layer)
  *  partition_matrix_with_overlap()).
  *
  *  local_basis(j) returns the basis vectors of local subdomain j, numbered by its region. They become block j. The
- *  subdomains can have different numbers of vectors. A single local subdomain covers the whole overlapping subdomain,
+ *  subdomains can have different numbers of vectors, but at least one each (see CoarseSpace). A single local subdomain covers the whole overlapping subdomain,
  *  so it becomes a block that covers all indices.
  *
  *  local_basis is called for one subdomain after the other, so only one subdomain needs its memory (e.g. for an
