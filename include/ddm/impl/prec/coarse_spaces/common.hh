@@ -59,40 +59,40 @@ std::vector<Index> overlapping_dirichlet_dofs(const Mat<T>& A, const LocalMat<T>
 }
 
 // The layers of the ring of ring_coarse_space(), see ring_layers()
-enum RingLayer : int {
-  ring_inside = -1,        ///< further inside of the subdomain, not in the ring
-  ring_overlap = 0,        ///< the overlap, where the partition of unity D is not 1 (this includes the outermost layer, where D is 0)
-  ring_first = 1,          ///< where D is 1, with a neighbour in ring_overlap
-  ring_inner_boundary = 2, ///< where D is 1, with a neighbour in ring_first but none in ring_overlap (the inner boundary of the ring)
+enum class RingLayer {
+  inside = -1,        ///< further inside of the subdomain, not in the ring
+  overlap = 0,        ///< the overlap, where the partition of unity D is not 1 (this includes the outermost layer, where D is 0)
+  first = 1,          ///< where D is 1, with a neighbour in overlap
+  inner_boundary = 2, ///< where D is 1, with a neighbour in first but none in overlap (the inner boundary of the ring)
 };
 
 /* The layer of the ring of ring_coarse_space() (see RingLayer) for every index of the overlapping subdomain.
  * Neighbours are taken in graph, a graph on the overlapping index set (e.g. the pattern of the overlapping matrix). For
- * continuous elements with the dofs on the vertices, ring_first and ring_inner_boundary are the vertices of the first
- * layer of elements where D is 1.
+ * continuous elements with the dofs on the vertices, RingLayer::first and RingLayer::inner_boundary are the vertices of
+ * the first layer of elements where D is 1.
  */
 template <class T>
-std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
+std::vector<RingLayer> ring_layers(const Vec<T>& pou, const Pattern& graph)
 {
   const Index n = pou.size();
   DDM_CHECK(graph.rows() == n && graph.cols() == n, "ring_layers: graph is {}x{}, but the partition of unity has size {}", graph.rows(), graph.cols(), n);
 
   // Breadth-first search for two steps, starting from the indices where D is not 1
-  std::vector<int> layer(n, ring_inside);
+  std::vector<RingLayer> layer(n, RingLayer::inside);
   std::vector<Index> frontier;
   {
     const auto pou_view = pou.host_view(read);
     for (Index i = 0; i < n; ++i)
       if (pou_view[i] != T{1}) {
-        layer[i] = ring_overlap;
+        layer[i] = RingLayer::overlap;
         frontier.push_back(i);
       }
   }
-  for (int l = ring_first; l <= ring_inner_boundary; ++l) {
+  for (const auto l : {RingLayer::first, RingLayer::inner_boundary}) {
     std::vector<Index> next;
     for (auto i : frontier)
       for (auto j : graph.row(i))
-        if (layer[j] == ring_inside) {
+        if (layer[j] == RingLayer::inside) {
           layer[j] = l;
           next.push_back(static_cast<Index>(j));
         }
@@ -103,17 +103,17 @@ std::vector<int> ring_layers(const Vec<T>& pou, const Pattern& graph)
 
 // The parts of the ring that ring_region() returns
 enum class RingRegion {
-  overlap, ///< ring_overlap, where D is not 1: the ring of msgfem_coarse_space() with inner_product ring
-  ring,    ///< ring_overlap to ring_inner_boundary: the ring of ring_coarse_space()
+  overlap, ///< RingLayer::overlap, where D is not 1: the ring of msgfem_coarse_space() with inner_product ring
+  ring,    ///< RingLayer::overlap to RingLayer::inner_boundary: the ring of ring_coarse_space()
 };
 
 // The region of the indices in the part `part` of the ring, with ring_layer from ring_layers()
-inline Region ring_region(std::span<const int> ring_layer, RingRegion part)
+inline Region ring_region(std::span<const RingLayer> ring_layer, RingRegion part)
 {
-  const int max_layer = part == RingRegion::overlap ? ring_overlap : ring_inner_boundary;
+  const auto max_layer = part == RingRegion::overlap ? RingLayer::overlap : RingLayer::inner_boundary;
   std::vector<Index> indices;
   for (Index i = 0; i < std::ssize(ring_layer); ++i)
-    if (ring_layer[i] != ring_inside && ring_layer[i] <= max_layer) indices.push_back(i);
+    if (ring_layer[i] != RingLayer::inside && ring_layer[i] <= max_layer) indices.push_back(i);
   return Region::from_indices(std::ssize(ring_layer), std::move(indices));
 }
 
