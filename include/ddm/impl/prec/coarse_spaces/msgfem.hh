@@ -66,6 +66,7 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
   const auto A_sym = A->get_symmetric_part() != nullptr ? A->get_symmetric_part() : A;
   NeumannAssembler<T> na(A_sym, fine.overlap);
   const auto dirichlet = detail::overlapping_dirichlet_dofs(*A, *fine.A_full, *fine.overlap);
+  Index ring_dofs = 0; // the sizes of the rings of all local subdomains, only with inner_product ring
 
   auto blocks = detail::local_bases<T>(fine.subdomains, [&](std::size_t j) {
     const auto& subdomain = fine.subdomains[j];
@@ -91,7 +92,7 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
       // The overlap where D is not 1, it contains the outermost layer. It is numbered by the local subdomain, the Neumann
       // matrix needs it as a region of the overlapping subdomain of the rank
       const auto ring = detail::ring_region(detail::ring_layers(pou, A_sub->local().pattern()), detail::RingRegion::overlap);
-      Logger::get().set_stat("Coarse space/ring dofs", static_cast<double>(ring.size()));
+      ring_dofs += ring.size();
 
       auto A_ring = na.matrix(Dune::ParameterTree{}, subdomain.region.to_subdomain(ring));
 
@@ -116,6 +117,8 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
     basis->scale_rows(pou.multivec());
     return basis;
   });
+  // Summed over the local subdomains of the rank, so an index in several rings counts once per ring
+  if (inner_product == "ring") Logger::get().set_stat("Coarse space/ring dofs", static_cast<double>(ring_dofs));
   return std::make_shared<CoarseSpace<T>>(fine.overlap, std::move(blocks));
 }
 } // namespace ddm

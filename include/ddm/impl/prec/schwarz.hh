@@ -276,8 +276,11 @@ private:
         xs_.emplace_back(A_subs_.back()->create_domain_vector());
       }
     }
+    // Summed over the local subdomains of the rank, so an index in several local subdomains counts once per subdomain
     // TODO(20261127-134424): Log subdomain dof numbers for all subdomains
-    Logger::get().set_stat("Schwarz/subdomain dofs", static_cast<double>(A_subs_[0]->rows()));
+    Index subdomain_dofs = 0;
+    for (const auto& A_sub : A_subs_) subdomain_dofs += A_sub->rows();
+    Logger::get().set_stat("Schwarz/subdomain dofs", static_cast<double>(subdomain_dofs));
     A_full_ = A_full;
     d_full_.emplace(A_full->create_range_vector());
     x_full_.emplace(A_full->create_domain_vector());
