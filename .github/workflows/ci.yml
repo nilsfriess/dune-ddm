@@ -35,8 +35,10 @@ jobs:
         with:
           submodules: recursive
 
+      # The runner has fewer cores than the 4 ranks of the largest MPI tests, which OpenMPI refuses without
+      # --oversubscribe
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDM_DEPS_JOBS=4
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDM_DEPS_JOBS=4 -DMPIEXEC_PREFLAGS=--oversubscribe
 
       - name: Build the tests
         run: cmake --build build --target build_ddm_tests --parallel 4
