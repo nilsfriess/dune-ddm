@@ -181,9 +181,10 @@ TestSuite test_laplacian()
 
 // The one-level Schwarz preconditioner for A with the given overlap and number of local subdomains per rank. The
 // subdomain matrices are not factorised. Collective
-std::unique_ptr<SchwarzPrec<double>> schwarz(std::shared_ptr<const Mat<double>> A, int overlap, int local_subdomains)
+std::unique_ptr<SchwarzPrec<double>> schwarz(std::shared_ptr<const Mat<double>> A, int overlap, int local_subdomains, const std::string& variant = "additive")
 {
   Dune::ParameterTree config;
+  config["variant"] = variant;
   config["overlap"] = std::to_string(overlap);
   config["local_subdomains"] = std::to_string(local_subdomains);
   return std::make_unique<SchwarzPrec<double>>(config, std::move(A), true);
@@ -333,6 +334,69 @@ Vec<double> vertex_vector(const Laplacian& L, F&& f)
       else view[k] = f(roots[k].gid);
   }
   return v;
+}
+
+/* Checks SchwarzPrec::apply against its definition: z = sum_j R_j^T X_j A_j^{-1} B_j R_j r over the local subdomains j
+ * of all ranks. B_j zeroes the defect on the eliminated outermost layer, X_j is the partition of unity D_j for the
+ * restricted variant and the identity for the additive one. The local solves use the solvers of the preconditioner, so
+ * this checks how apply() restricts, masks, weights and adds up. It applies twice with different defects, starting
+ * from a nonzero z, so that leftovers of an earlier apply would show up as well.
+ */
+TestSuite test_schwarz_apply(const Laplacian& L, int overlap, int local_subdomains, const std::string& variant)
+{
+  TestSuite t(std::format("schwarz apply, {}, overlap {}, {} local subdomains", variant, overlap, local_subdomains));
+  const auto prec = schwarz(L.A, overlap, local_subdomains, variant);
+  const auto& A = *L.A;
+  const auto& comm = *A.communication();
+  const auto& ovlp = *prec->get_overlap();
+  const auto& subdomains = prec->get_subdomains();
+  const auto& A_full = *prec->get_full_overlapping_mat();
+  const auto A_subs = prec->get_overlapping_mats();
+  const auto pous = prec->get_pous();
+  const auto solvers = prec->get_subdomain_solvers();
+
+  const auto reference = [&](const Vec<double>& r) {
+    auto d_full = A_full.create_domain_vector();
+    d_full.zero();
+    d_full.copy_n_from(r, ovlp.n_original);
+    ovlp.comm->broadcast(d_full);
+    auto x_full = A_full.create_domain_vector();
+    x_full.zero();
+    for (std::size_t j = 0; j < subdomains.size(); ++j) {
+      const auto& sd = subdomains[j];
+      auto d = A_subs[j]->create_range_vector();
+      auto x = A_subs[j]->create_domain_vector();
+      {
+        const auto d_full_view = d_full.host_view(ddm::read);
+        auto d_view = d.host_view(ddm::write);
+        for (Index k = 0; k < sd.region.size(); ++k) d_view[k] = prec->eliminates_boundary() && sd.layer[k] == overlap ? 0.0 : d_full_view[sd.region.subdomain_index(k)];
+      }
+      x.zero();
+      solvers[j]->solve(d, x);
+      {
+        const auto x_view = x.host_view(ddm::read);
+        const auto pou = pous[j]->host_view(ddm::read);
+        auto x_full_view = x_full.host_view(ddm::read_write);
+        for (Index k = 0; k < sd.region.size(); ++k) x_full_view[sd.region.subdomain_index(k)] += (variant == "restricted" ? pou[k] : 1.0) * x_view[k];
+      }
+    }
+    ovlp.comm->reduce(x_full);
+    auto z = A.create_domain_vector();
+    z.copy_n_from(x_full, ovlp.n_original);
+    return z;
+  };
+
+  auto z = A.create_domain_vector();
+  z = 1.0;
+  const auto r1 = vertex_vector(L, [](std::int64_t gid) { return std::sin(1.3 * gid); });
+  const auto r2 = vertex_vector(L, [](std::int64_t gid) { return std::cos(0.7 * gid); });
+  for (const auto* r : {&r1, &r2}) {
+    prec->apply(z, *r);
+    auto difference = reference(*r);
+    difference -= z;
+    t.check(comm.norm(difference) <= 1e-12 * comm.norm(z), std::format("rank {}: apply() differs from the sum of the local solves by {}", mpi_rank(), comm.norm(difference)));
+  }
+  return t;
 }
 
 // What the coarse spaces need from prec, as in TwoLevelSchwarzPrec. The subdomain solvers are always set up, which is
@@ -554,6 +618,7 @@ int main(int argc, char** argv)
       t.subTest(test_partition(*prec, overlap, local_subdomains));
       t.subTest(test_pou(*prec, overlap, local_subdomains));
       t.subTest(test_neumann(*prec, L.A, L.n, overlap, local_subdomains));
+      for (const std::string variant : {"additive", "restricted"}) t.subTest(test_schwarz_apply(L, overlap, local_subdomains, variant));
 
       const auto fine = fine_level(*prec);
       for (const auto& c : coarse_space_cases) {
