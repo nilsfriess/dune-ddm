@@ -34,8 +34,12 @@ const IstlMat<T>& as_istl(const LocalMat<T>& A)
   return static_cast<const IstlMat<T>&>(A);
 }
 
-/// The local matrix of the ISTL backend (`type = istl`): an ISTL BCRSMatrix in host memory that shares the pattern
-/// @ingroup istl_backend
+/** The local matrix of the ISTL backend: an ISTL BCRSMatrix in host memory that shares the pattern.
+ *
+ *  @config `type = istl` in the config of a matrix (the default), only the keys of Mat
+ *
+ *  @ingroup istl_backend
+ */
 template <class T>
 class IstlMat final : public LocalMat<T> {
 public:

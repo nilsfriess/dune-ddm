@@ -44,12 +44,14 @@ namespace ddm {
  *  on the rest of the ring. The shift-invert solves of the eigensolver then only need the Neumann matrix on the ring
  *  instead of the one on the whole overlapping subdomain (see detail::solve_harmonic_gevp_two_sided_ring()).
  *
- *  Config:
- *  - method:        how to enforce the constraint in the eigenvalue problem, see solve_harmonic_gevp()
- *  - eigensolver:   config of the eigensolver (see create_eigensolver()), the same for every local subdomain
- *  - inner_product: subdomain | ring (default subdomain), see above. ring only works with method two_sided
- *  - ring_solver:   only with inner_product ring, see detail::solve_harmonic_gevp_two_sided_ring()
- *  - ring_prec:     only with inner_product ring, see detail::solve_harmonic_gevp_two_sided_ring()
+ *  @config the subtree `coarse_space` of TwoLevelSchwarzPrec with `coarse_space_type = msgfem`
+ *  - `method`:        how to enforce the constraint in the eigenvalue problem, see solve_harmonic_gevp()
+ *  - `eigensolver`:   config of the eigensolver (see create_eigensolver()), the same for every local subdomain
+ *  - `inner_product`: subdomain | ring (default subdomain), the energy in which the harmonic functions are measured,
+ *                     see msgfem_coarse_space(); ring only works with method two_sided
+ *  - `ring_solver`:   only with inner_product ring: config of the solver for the shifted Neumann matrix on the ring
+ *                     (see create_subproblem_solver(), default: exact solve)
+ *  - `ring_prec`:     config of the preconditioner of that solver (see create_subproblem_solver())
  *
  *  @ingroup coarse_spaces
  */

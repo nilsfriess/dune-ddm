@@ -34,7 +34,7 @@ namespace ddm {
  *  The matrix is assembled locally: add_values() and zero_rows() take local indices and only change the local matrix.
  *  A matrix is usually made with create_mat().
  *
- *  Config:
+ *  @config the subtree passed to create_mat(), e.g. `mat`
  *  - `type`:          the type of the local matrix (default `istl`)
  *  - `record_values`: record the element matrices, see set_record_values() (default false)
  *

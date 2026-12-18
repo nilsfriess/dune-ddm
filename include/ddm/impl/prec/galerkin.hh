@@ -285,12 +285,12 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
  *  The coarse matrix is gathered on rank 0 and the coarse problem is solved there with a sequential solver. Not
  *  registered: the coarse space has to be built by someone else (e.g. a two-level preconditioner).
  *
- *  Config:
- *  - mat:    config of the coarse matrix (see create_local_mat_like(), default: the type of A's local matrix)
- *  - solver: config of the solver for the coarse problem (see create_subproblem_solver(), default: exact solve)
- *  - prec:   config of the preconditioner of that solver (see create_subproblem_solver())
- *  - save_vectors: number of basis vectors of the debug rank that are passed to the debug vector sink (see
- *            debug::VecSink, default -1: none)
+ *  @config the subtree `coarse` of TwoLevelSchwarzPrec
+ *  - `mat`:          config of the coarse matrix (see create_local_mat_like(), default: the type of A's local matrix)
+ *  - `solver`:       config of the solver for the coarse problem (see create_subproblem_solver(), default: exact solve)
+ *  - `prec`:         config of the preconditioner of that solver (see create_subproblem_solver())
+ *  - `save_vectors`: number of basis vectors of the debug rank that are passed to the debug vector sink (see
+ *                    debug::VecSink, default -1: none)
  *
  *  @ingroup precs
  */

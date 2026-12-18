@@ -25,9 +25,9 @@ namespace ddm {
  *  `A_ovlp` is the matrix on the overlapping index set. It is only used to create the vectors, so that they have its
  *  backend.
  *
- *  Config (read directly from config, so the caller passes the subtree of the partition of unity):
- *  - layers: k, 1 <= k <= ovlp.layers (default ovlp.layers). With k < ovlp.layers, the partition of unity only lives
- *            on the inner layers, e.g. to use the outer ones as oversampling layers.
+ *  @config the subtree `pou` of SchwarzPrec and of TwoLevelSchwarzPrec, which the caller passes as `config`
+ *  - `layers`: k, 1 <= k <= ovlp.layers (default ovlp.layers). With k < ovlp.layers, the partition of unity only lives
+ *              on the inner layers, e.g. to use the outer ones as oversampling layers.
  *
  *  @ingroup subdomains
  */

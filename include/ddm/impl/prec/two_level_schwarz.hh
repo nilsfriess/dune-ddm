@@ -30,16 +30,16 @@ namespace ddm {
  *  sense with restricted + deflated, which is their default. For the others the default is additive + additive, the
  *  combination that the theory of GenEO analyses; restricted + additive and restricted + deflated work for them too.
  *
- *  Config:
- *  - coarse_mode:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
- *  - coarse_space_type: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
- *  - overlap:           overlap of the fine level, takes precedence over fine.overlap
- *  - pou:               partition of unity of both levels, takes precedence over fine.pou
- *  - fine:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem and
- *                       msgfem_ring
- *  - coarse:            config of the coarse correction (see CoarseCorrection)
- *  - coarse_space:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
- *                       ring_coarse_space())
+ *  @config `type = tlschwarz`
+ *  - `coarse_mode`:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
+ *  - `coarse_space_type`: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
+ *  - `overlap`:           overlap of the fine level, takes precedence over fine.overlap
+ *  - `pou`:               partition of unity of both levels, takes precedence over fine.pou
+ *  - `fine`:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem
+ *                         and msgfem_ring
+ *  - `coarse`:            config of the coarse correction (see CoarseCorrection)
+ *  - `coarse_space`:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
+ *                         ring_coarse_space())
  *
  *  @ingroup precs
  */

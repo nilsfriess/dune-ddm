@@ -21,7 +21,7 @@ namespace ddm {
  *  A solver is created with create_solver() from a config whose `type` key names the implementation, e.g. `gmres` for
  *  GMResSolver, together with the matrix and an optional preconditioner.
  *
- *  Config of all solvers:
+ *  @config all solvers, e.g. the subtree `solver`
  *  - `reduction`: relative reduction of the residual norm at which an iterative solver stops (default 1e-8)
  *  - `maxit`:     maximum number of iterations (default 5000)
  *  - `verbosity`: output level of an iterative solver, only used on rank 0 (default 0)

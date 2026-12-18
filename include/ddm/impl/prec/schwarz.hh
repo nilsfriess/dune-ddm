@@ -36,16 +36,18 @@ namespace ddm {
  *  overlapping index set: A_i gets identity rows there (only the rows, so A_i can also be used for harmonic extensions)
  *  and the defect is set to zero there, so the subdomain correction vanishes on that layer.
  *
- *  Config:
- *  - variant:            additive | restricted (default additive)
- *  - overlap:            number of layers added to the index set of the matrix (default 1, restricted needs at least 1)
- *  - local_subdomains:   number of subdomains per MPI rank (default 1), see partition_matrix_with_overlap()
- *  - eliminate_boundary: eliminate the outermost layer, see above (default true, only used with overlap >= 1)
- *  - pou:                config of the partition of unity (see partition_of_unity()), only used with overlap >= 1
- *  - subdomain_mat:      config of the subdomain matrix A_i (see create_local_mat_like(), default: the type of A's local
- *                        matrix)
- *  - subdomain_solver:   config of the solver for A_i (see create_subproblem_solver(), default: exact solve)
- *  - subdomain_prec:     config of the preconditioner of that solver (see create_subproblem_solver())
+ *  @config `type = schwarz`, or the subtree `fine` of TwoLevelSchwarzPrec
+ *  - `variant`:            additive | restricted (default additive)
+ *  - `overlap`:            number of layers added to the index set of the matrix (default 1, restricted needs at least
+ *                          1)
+ *  - `local_subdomains`:   number of subdomains per MPI rank (default 1), see partition_matrix_with_overlap()
+ *  - `eliminate_boundary`: Dirichlet conditions on the outermost layer, see SchwarzPrec (default true, only used with
+ *                          overlap >= 1)
+ *  - `pou`:                config of the partition of unity (see partition_of_unity()), only used with overlap >= 1
+ *  - `subdomain_mat`:      config of the subdomain matrix A_i (see create_local_mat_like(), default: the type of A's
+ *                          local matrix)
+ *  - `subdomain_solver`:   config of the solver for A_i (see create_subproblem_solver(), default: exact solve)
+ *  - `subdomain_prec`:     config of the preconditioner of that solver (see create_subproblem_solver())
  *
  *  @ingroup precs
  */

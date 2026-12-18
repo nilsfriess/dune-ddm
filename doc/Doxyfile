@@ -91,6 +91,10 @@ INHERIT_DOCS           = YES
 MARKDOWN_SUPPORT       = YES
 AUTOLINK_SUPPORT       = YES
 TAB_SIZE               = 2
+# "@config <where the keys are read>" followed by a list of the keys documents
+# the config of a class or function; all of them are collected on the page
+# "Configuration reference".
+ALIASES                = "config=\xrefitem config \"Config\" \"Configuration reference\""
 
 #---------------------------------------------------------------------------
 # C++ handling

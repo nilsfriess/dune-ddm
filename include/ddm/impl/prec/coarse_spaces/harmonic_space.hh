@@ -466,11 +466,11 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_basis(const Dune::ParameterTree
 
 /** Solves A x = lambda B x for x in H, computing the eigenpairs with the smallest eigenvalues.
  *
- *  Config:
- *  - method:      saddle_point | projected | two_sided | basis (default saddle_point); all but saddle_point need
- *                 H.can_project(), see solve_harmonic_gevp_two_sided() for what two_sided computes
- *  - eigensolver: config of the eigensolver (see create_eigensolver()); basis uses a dense solver and only reads nev
- *                 and print_eigenvalues
+ *  @config the subtree `coarse_space` of TwoLevelSchwarzPrec, through msgfem_coarse_space() and ring_coarse_space()
+ *  - `method`:      saddle_point | projected | two_sided | basis (default saddle_point); all but saddle_point need
+ *                   H.can_project(), see solve_harmonic_gevp_two_sided() for what two_sided computes
+ *  - `eigensolver`: config of the eigensolver (see create_eigensolver()); basis uses a dense solver and only reads nev
+ *                   and print_eigenvalues
  *
  *  @ingroup coarse_spaces
  */

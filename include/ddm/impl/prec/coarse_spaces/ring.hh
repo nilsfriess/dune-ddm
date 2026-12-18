@@ -97,20 +97,20 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const RingLay
  *  only needed for the extension from_boundary. With local subdomains (see partition_matrix_with_overlap()), every
  *  local subdomain j has its own ring, and its vectors are block j of the coarse space (see CoarseSpace).
  *
- *  Config:
- *  - extension:        from_boundary | from_ring (default from_boundary). from_boundary: the A_sub-harmonic function
- *                      on the overlapping subdomain with the values of v on the outermost layer, using the solver of
- *                      the fine level. from_ring: v on layers 0 and 1, and further inside the A_sub-harmonic
- *                      extension of its values on layer 1 (as in arXiv:2507.12226)
- *  - method:           only with harmonic, see solve_harmonic_gevp()
- *  - eigensolver:      config of the eigensolver (see create_eigensolver()), the same for every local subdomain
- *  - ring_solver:      config of the solver for the ring matrix with identity rows on the boundary of the ring, only
- *                      with harmonic and a method other than saddle_point (see create_subproblem_solver(), default:
- *                      exact solve)
- *  - ring_prec:        config of the preconditioner of that solver (see create_subproblem_solver())
- *  - extension_solver: config of the solver for the extension from_ring (see create_subproblem_solver(), default:
- *                      exact solve)
- *  - extension_prec:   config of the preconditioner of that solver (see create_subproblem_solver())
+ *  @config the subtree `coarse_space` of TwoLevelSchwarzPrec with `coarse_space_type = geneo_ring` or `msgfem_ring`
+ *  - `extension`:        from_boundary | from_ring (default from_boundary). from_boundary: the A_sub-harmonic function
+ *                        on the overlapping subdomain with the values of v on the outermost layer, using the solver of
+ *                        the fine level. from_ring: v on layers 0 and 1, and further inside the A_sub-harmonic
+ *                        extension of its values on layer 1 (as in arXiv:2507.12226)
+ *  - `method`:           only with msgfem_ring (harmonic), see solve_harmonic_gevp()
+ *  - `eigensolver`:      config of the eigensolver (see create_eigensolver()), the same for every local subdomain
+ *  - `ring_solver`:      config of the solver for the ring matrix with identity rows on the boundary of the ring, only
+ *                        with msgfem_ring and a method other than saddle_point (see create_subproblem_solver(),
+ *                        default: exact solve)
+ *  - `ring_prec`:        config of the preconditioner of that solver (see create_subproblem_solver())
+ *  - `extension_solver`: config of the solver for the extension from_ring (see create_subproblem_solver(), default:
+ *                        exact solve)
+ *  - `extension_prec`:   config of the preconditioner of that solver (see create_subproblem_solver())
  *
  *  @ingroup coarse_spaces
  */

@@ -14,6 +14,8 @@ namespace ddm {
  *
  *  Usually the preconditioner is a direct solver, e.g. `type = lu`, so that the solve is exact.
  *
+ *  @config `type = direct`, only the keys of all solvers (see Solver)
+ *
  *  @ingroup solvers
  */
 template <class T>

@@ -71,20 +71,20 @@ inline bool is_mpi_root()
 }
 } // namespace detail
 
-/** Sparse LU factorization with STRUMPACK: exact by default, approximate with compression (e.g. sp_compression = blr).
- *  Sequential matrices only, apply_transposed() is not supported. STRUMPACK uses OpenMP, so with one MPI rank per core
- *  set OMP_NUM_THREADS=1.
+/** Sparse LU factorization with STRUMPACK: exact by default, approximate with compression (e.g.
+ *  `sp_compression = blr`). Sequential matrices only, apply_transposed() is not supported. STRUMPACK uses OpenMP, so
+ *  with one MPI rank per core set `OMP_NUM_THREADS=1`.
  *
- *  Config: STRUMPACK's command line options, written as keys without the leading "--". Every key starting with sp_,
- *  hss_, blr_ or hodlr_, and the key help, is passed on as "--key value", in config order. Other keys are ignored.
- *   - Options without an argument still need a value in the config, but STRUMPACK ignores it: sp_verbose = 0 also
- *     turns the output on (use sp_quiet = 1 to turn it off).
- *   - help = 1 lists all options (printed on rank 0 only).
- *   - STRUMPACK silently ignores unknown options, so a misspelled key has no effect.
- *  Two defaults differ from STRUMPACK's:
- *   - sp_Krylov_solver = direct: one solve per apply, so the preconditioner is a fixed linear operator. STRUMPACK's
- *     default refines iteratively, or runs GMRES with compression.
- *   - sp_quiet: verbose output only when requested, and then only from rank 0.
+ *  @config `type = strumpack`. The keys are STRUMPACK's command line options without the leading `--`: every key
+ *  starting with `sp_`, `hss_`, `blr_` or `hodlr_`, and the key `help`, is passed on as `--key value`, in config order.
+ *  Other keys are ignored.
+ *  - Options without an argument still need a value in the config, but STRUMPACK ignores it: `sp_verbose = 0` also
+ *    turns the output on (use `sp_quiet = 1` to turn it off).
+ *  - `help = 1` lists all options (printed on rank 0 only).
+ *  - STRUMPACK silently ignores unknown options, so a misspelled key has no effect.
+ *  - Two defaults differ from STRUMPACK's: `sp_Krylov_solver = direct`, one solve per apply, so that the
+ *    preconditioner is a fixed linear operator (STRUMPACK's default refines iteratively, or runs GMRES with
+ *    compression); and `sp_quiet`, verbose output only when requested, and then only from rank 0.
  *
  *  @ingroup lu
  */

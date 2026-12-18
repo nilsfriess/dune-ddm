@@ -16,22 +16,23 @@
 namespace ddm {
 /** Solver for the generalised eigenproblem A x = lambda B x, computing the eigenpairs with the smallest eigenvalues.
  *
- *  Config:
- *  - type:      spectra (default) | lanczos, see SpectraEigensolver and LanczosEigensolver
- *  - nev:       number of eigenpairs to compute (default 16), the minimum number if threshold is set
- *  - ncv:       number of Lanczos vectors (default 2 * nev), the initial number if threshold is set
- *  - maxit:     maximum number of iterations (default 1000)
- *  - tolerance: convergence tolerance (default 1e-5)
- *  - shift:     shift sigma of the shift-and-invert operator (A - sigma B)^{-1} (default -1e-3). Negative, so that for
- *               positive semi-definite A and B without a common kernel A - sigma B is positive definite and all
- *               eigenvalues lie above the shift
- *  - threshold: if set, the number of eigenpairs is not fixed: all eigenpairs with eigenvalues below the threshold tau
- *               are computed, but at least nev and at most nev_max. More precisely, these are the eigenvalues with
- *               |lambda - sigma| < |tau - sigma|, the same if the shift lies below the spectrum. Must lie above the
- *               shift. Only supported by the lanczos eigensolver, which adds Lanczos vectors as needed, so a ncv above
- *               the expected number of eigenpairs saves reallocations
- *  - nev_max:   the maximum number of eigenpairs with a threshold (default 4 * ncv)
- *  - print_eigenvalues: print the computed eigenvalues on every rank, at every log level except off (default false)
+ *  @config all eigensolvers, e.g. the subtree `coarse_space.eigensolver` of TwoLevelSchwarzPrec
+ *  - `type`:              spectra (default) | lanczos, see SpectraEigensolver and LanczosEigensolver
+ *  - `nev`:               number of eigenpairs to compute (default 16), the minimum number if threshold is set
+ *  - `ncv`:               number of Lanczos vectors (default 2 * nev), the initial number if threshold is set
+ *  - `maxit`:             maximum number of iterations (default 1000)
+ *  - `tolerance`:         convergence tolerance (default 1e-5)
+ *  - `shift`:             shift sigma of the shift-and-invert operator (A - sigma B)^{-1} (default -1e-3). Negative, so
+ *                         that for positive semi-definite A and B without a common kernel A - sigma B is positive
+ *                         definite and all eigenvalues lie above the shift
+ *  - `threshold`:         if set, the number of eigenpairs is not fixed: all eigenpairs with eigenvalues below the
+ *                         threshold tau are computed, but at least nev and at most nev_max. More precisely, these are
+ *                         the eigenvalues with |lambda - sigma| < |tau - sigma|, the same if the shift lies below the
+ *                         spectrum. Must lie above the shift. Only supported by the lanczos eigensolver, which adds
+ *                         Lanczos vectors as needed, so a ncv above the expected number of eigenpairs saves
+ *                         reallocations
+ *  - `nev_max`:           the maximum number of eigenpairs with a threshold (default 4 * ncv)
+ *  - `print_eigenvalues`: print the computed eigenvalues on every rank, at every log level except off (default false)
  *
  *  An eigensolver is created with create_eigensolver(). To add one, derive from this class, implement do_solve(),
  *  values() and vectors(), and register a factory with register_eigensolver().

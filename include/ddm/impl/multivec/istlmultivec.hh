@@ -56,7 +56,7 @@ const IstlMultiVec<T>& as_istl(const Vec<T>& v)
   return as_istl(v.multivec());
 }
 
-/// The multivector of the ISTL backend (`type = istl`): the entries in host memory, column by column, see data()
+/// The multivector of the ISTL backend: the entries in host memory, column by column, see data()
 /// @ingroup istl_backend
 template <class T>
 class IstlMultiVec final : public MultiVec<T> {

@@ -8,8 +8,12 @@
 #include <utility>
 
 namespace ddm {
-/// No preconditioning (`type = none`): `z = r`
-/// @ingroup precs
+/** No preconditioning: `z = r`.
+ *
+ *  @config `type = none` (the default), no keys
+ *
+ *  @ingroup precs
+ */
 template <class T>
 class NonePrec final : public Prec<T> {
 public:

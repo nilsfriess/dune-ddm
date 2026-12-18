@@ -67,12 +67,13 @@ namespace ddm {
  *  stops as early as possible (see 2.), a Krylov method can miss eigenvalues whose eigenvectors are (nearly) orthogonal to
  *  the starting block, e.g. more copies of a multiple eigenvalue than the block size.
  *
- *  Config (see Eigensolver for the others):
- *  - blocksize:    number of columns s of a block (default 4)
- *  - keep:         fraction of the unconverged Ritz vectors that are kept at a restart (default 0.5)
- *  - solver, prec: config of the solver for A - sigma B, see create_subproblem_solver() (default: exact solve)
- *  ncv is raised to nev + blocksize if it is smaller, so that a restart leaves room for at least one more block. With a
- *  threshold, nev_max is lowered to the size of the problem minus twice the block size if it is larger.
+ *  @config `type = lanczos`, in addition to the keys of all eigensolvers (see Eigensolver)
+ *  - `blocksize`:      number of columns s of a block (default 4)
+ *  - `keep`:           fraction of the unconverged Ritz vectors that are kept at a restart (default 0.5)
+ *  - `solver`, `prec`: config of the solver for A - sigma B, see create_subproblem_solver() (default: exact solve)
+ *  - `ncv`, `nev_max`: ncv is raised to nev + blocksize if it is smaller, so that a restart leaves room for at least
+ *                      one more block. With a threshold, nev_max is lowered to the size of the problem minus twice the
+ *                      block size if it is larger.
  *
  *  @ingroup eigensolvers
  */

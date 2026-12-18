@@ -16,9 +16,11 @@
 #include <utility>
 
 namespace ddm {
-/** The sparse LU factorisation of UMFPACK (`type = umfpack`), the default of `type = lu`. Sequential matrices only.
+/** The sparse LU factorisation of UMFPACK. Sequential matrices only.
  *
  *  apply_transposed() solves with `A^T`, or `A^H` for complex T.
+ *
+ *  @config `type = umfpack`, no keys. `type = lu` selects it too, except for `float` with STRUMPACK available.
  *
  *  @ingroup lu
  */
