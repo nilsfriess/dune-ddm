@@ -124,8 +124,8 @@ void make_grid(const Dune::ParameterTree& config, const Dune::MPIHelper& helper,
 struct Element {
   bool fin = false;
   double kappa = 1;
-  Dune::FieldVector<double, dim> b; // zero; not b{0.}, that is an initializer list with a single entry
-  double tau = 0; // of the streamline diffusion, 0 if the mesh resolves the problem on this element
+  Dune::FieldVector<double, dim> b; // zero
+  double tau = 0;                   // of the streamline diffusion, 0 if the mesh resolves the problem on this element
 };
 
 // -Laplace(psi) = 1 with psi = 0 on the boundary. run() sets psi = 0 in the fins.
