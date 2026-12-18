@@ -1,0 +1,45 @@
+# Builds the unit tests of dune-ddm and runs them (ctest -L ddm). The GitLab repository is mirrored to GitHub with all
+# branches, so this runs for every push to GitLab.
+#
+# The job runs in a Debian container with GCC 14 (logger.hh includes <print>), CMake >= 3.25 (the superbuild), OpenMPI
+# and BLAS/LAPACK. The DUNE modules, METIS, ParMETIS, SuiteSparse, Eigen and Spectra come from the submodules.
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+# A newer push to a branch cancels the run for the older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 120
+    env:
+      # The container runs as root, which OpenMPI refuses without these
+      OMPI_ALLOW_RUN_AS_ROOT: 1
+      OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: 1
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git g++ cmake ninja-build pkg-config python3 \
+            libopenmpi-dev openmpi-bin libopenblas-dev liblapack-dev
+
+      # git has to be installed first, otherwise checkout downloads an archive without the submodules
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDM_DEPS_JOBS=4
+
+      - name: Build the tests
+        run: cmake --build build --target build_ddm_tests --parallel 4
+
+      - name: Run the tests
+        run: ctest --test-dir build -L ddm --output-on-failure
