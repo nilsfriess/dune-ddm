@@ -12,6 +12,7 @@
 #include "ddm/impl/prec/coarse_spaces/ring.hh"
 #include "ddm/impl/prec/galerkin.hh"
 #include "ddm/impl/prec/schwarz.hh"
+#include "ddm/impl/prec/two_level_schwarz.hh"
 #include "ddm/index.hh"
 #include "ddm/mat/mat.hh"
 #include "ddm/mat/pattern.hh"
@@ -601,6 +602,43 @@ TestSuite test_harmonic(const FineLevel<double>& fine, const Mat<double>& A, con
   t.check(max_error < 1e-10, std::format("rank {}: (A_j w)_i is off by up to {} (relative to max |w|)", mpi_rank(), max_error));
   return t;
 }
+
+/* The fine variant and the coarse mode of TwoLevelSchwarzPrec default to restricted + deflated for the MS-GFEM coarse
+ * spaces and to additive + additive for the others: with the default config, apply() gives the same z as with these
+ * values set, and another one than with the other combination. Two local subdomains per rank, so that the harmonic
+ * spaces have a boundary on one rank as well. Collective
+ */
+TestSuite test_two_level_defaults(const Laplacian& L)
+{
+  TestSuite t("two-level schwarz, defaults of the fine variant and the coarse mode");
+  const auto& comm = *L.A->communication();
+  const auto r = vertex_vector(L, [](std::int64_t gid) { return std::sin(1.3 * gid); });
+  // variant and mode are left out of the config if empty
+  const auto apply = [&](const std::string& type, const std::string& variant, const std::string& mode) {
+    Dune::ParameterTree config;
+    config["coarse_space_type"] = type;
+    config["coarse_space.eigensolver.nev"] = "4";
+    config["fine.local_subdomains"] = "2";
+    if (!variant.empty()) config["fine.variant"] = variant;
+    if (!mode.empty()) config["coarse_mode"] = mode;
+    TwoLevelSchwarzPrec<double> prec(config, L.A);
+    auto z = L.A->create_domain_vector();
+    prec.apply(z, r);
+    return z;
+  };
+
+  const std::vector<std::pair<std::string, bool>> types = {{"msgfem", true}, {"msgfem_ring", true}, {"geneo", false}};
+  for (const auto& [type, msgfem] : types) {
+    const auto z = apply(type, "", "");
+    auto same = msgfem ? apply(type, "restricted", "deflated") : apply(type, "additive", "additive");
+    auto other = msgfem ? apply(type, "additive", "additive") : apply(type, "restricted", "deflated");
+    same -= z;
+    other -= z;
+    t.check(comm.norm(same) <= 1e-12 * comm.norm(z), std::format("rank {}: {}: the defaults are not {}", mpi_rank(), type, msgfem ? "restricted + deflated" : "additive + additive"));
+    t.check(comm.norm(other) > 1e-6 * comm.norm(z), std::format("rank {}: {}: the other combination gives the same z", mpi_rank(), type));
+  }
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -630,6 +668,7 @@ int main(int argc, char** argv)
         if (c.harmonic()) t.subTest(test_harmonic(fine, *L.A, c, *cs, overlap, local_subdomains));
       }
     }
+  t.subTest(test_two_level_defaults(L));
   if (size >= 2) t.subTest(test_save_vectors(L));
   return t.exit();
 }

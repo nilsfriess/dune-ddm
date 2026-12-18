@@ -322,3 +322,11 @@ int main(int argc, char** argv)
 {
   return ddm::examples::run_example<Grid>(argc, argv, run);
 }
+
+// Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -config examples/ini/methods/ras.ini -grid.cells "32 32" -problem.k 10
+// RUN: -config examples/ini/methods/msgfem.ini -grid.cells "32 32" -problem.k 10
+// RUN: -config examples/ini/methods/msgfem.ini -prec.overlap 3 -prec.pou.layers 2 -grid.cells "32 32" -problem.k 10
+// RUN: -config examples/ini/methods/msgfem.ini -prec.coarse_space.eigensolver.type lanczos -grid.cells "32 32" -problem.k 10
+// RUN: -config examples/ini/methods/msgfem_saddle_point.ini -grid.cells "32 32" -problem.k 10
+// RUN: -config examples/ini/methods/msgfem_ring.ini -grid.cells "32 32" -problem.k 10

@@ -367,8 +367,8 @@ public:
    * \endcode
    */
   struct ScopedLog {
-    explicit ScopedLog(Event* event)
-        : event(event)
+    explicit ScopedLog(Event* e)
+        : event(e)
     {
       Logger::get().startEvent(event);
     }

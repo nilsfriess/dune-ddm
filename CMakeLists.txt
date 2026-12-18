@@ -222,7 +222,6 @@ if(DUNE_DDM_ENABLE_WARNINGS)
     -Wformat=2           # format string checking, including security issues
     -Wimplicit-fallthrough
     -Wnon-virtual-dtor   # polymorphic base without a virtual destructor
-    -Wnull-dereference
     -Woverloaded-virtual # a base class overload set hidden by a derived override
     -Wshadow)            # NB: on clang this misses a constructor parameter
                          # shadowing a member; gcc's -Wshadow catches it
@@ -233,7 +232,11 @@ if(DUNE_DDM_ENABLE_WARNINGS)
       -Wduplicated-cond
       -Wlogical-op
       -Wmisleading-indentation)
-  elseif(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # Only on clang: gcc's -Wnull-dereference works on the optimised code and warns about library code that is inlined
+    # into ours (libstdc++, Eigen), about a hundred false positives in the tests alone
+    list(APPEND ddm_warnings -Wnull-dereference)
+  else()
     message(STATUS "DUNE_DDM_ENABLE_WARNINGS: unsupported compiler "
       "'${CMAKE_CXX_COMPILER_ID}', no warning flags added")
     set(ddm_warnings "")
@@ -253,8 +256,9 @@ if(DUNE_DDM_ENABLE_WARNINGS)
   endif()
 endif()
 
-add_subdirectory(examples)
+# Before examples/, which has tests too (see examples/CMakeLists.txt)
 enable_testing()
+add_subdirectory(examples)
 add_subdirectory(tests)
 add_subdirectory(doc)
 

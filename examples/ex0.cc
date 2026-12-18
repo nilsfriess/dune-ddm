@@ -195,3 +195,27 @@ int main(int argc, char** argv)
 {
   return ddm::examples::run_example<Grid>(argc, argv, run);
 }
+
+// Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -prec.type schwarz -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ras.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ras.ini -prec.eliminate_boundary false -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ras.ini -prec.overlap 3 -prec.local_subdomains 3 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/nicolaides.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/nicolaides.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 3 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.blocksize 1 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.threshold 0.3 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -debug_rank 1 -prec.coarse.save_vectors 3 -grid.cells "32 32"
+// RUN: -prec.type tlschwarz -prec.coarse_space_type geneo_ring -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_projected.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_projected.ini -prec.coarse_space.method basis -prec.coarse_space.eigensolver.nev 8 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_saddle_point.ini -prec.overlap 3 -prec.pou.layers 2 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_ring.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_ring.ini -prec.fine.local_subdomains 2 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ring_method.ini -grid.cells "32 32"

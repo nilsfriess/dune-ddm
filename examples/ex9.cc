@@ -124,8 +124,8 @@ void make_grid(const Dune::ParameterTree& config, const Dune::MPIHelper& helper,
 struct Element {
   bool fin = false;
   double kappa = 1;
-  Dune::FieldVector<double, dim> b{0.};
-  double tau = 0; // of the streamline diffusion, 0 if the mesh resolves the problem on this element
+  Dune::FieldVector<double, dim> b; // zero
+  double tau = 0;                   // of the streamline diffusion, 0 if the mesh resolves the problem on this element
 };
 
 // -Laplace(psi) = 1 with psi = 0 on the boundary. run() sets psi = 0 in the fins.
@@ -411,3 +411,10 @@ int main(int argc, char** argv)
 {
   return ddm::examples::run_example<Grid>(argc, argv, run);
 }
+
+// Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -config examples/ini/methods/geneo.ini -flow.prec.type schwarz -grid.refine 0
+// RUN: -config examples/ini/methods/geneo.ini -problem.velocity_scale 0 -flow.prec.type schwarz -grid.refine 0
+// RUN: -config examples/ini/methods/msgfem.ini -flow.prec.type schwarz -grid.refine 0
+// RUN: -config examples/ini/methods/msgfem.ini -problem.energy diffusion -flow.prec.type schwarz -grid.refine 0
+// RUN: -config examples/ini/methods/msgfem_ring.ini -flow.prec.type schwarz -output.json results.json

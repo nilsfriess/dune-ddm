@@ -194,3 +194,9 @@ int main(int argc, char** argv)
 {
   return ddm::examples::run_example<Grid>(argc, argv, run);
 }
+
+// Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
+// RUN: -config examples/ini/methods/nicolaides.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 2 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_projected.ini -grid.cells "32 32"

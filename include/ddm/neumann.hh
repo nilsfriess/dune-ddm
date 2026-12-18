@@ -120,8 +120,8 @@ public:
     // region instead of all blocks
     const auto n_blocks = element_blocks->size() + received_.size();
     const auto min_dof = [&](std::size_t id) {
-      const auto dofs = block_dofs(id);
-      return dofs.empty() ? Index{-1} : *std::ranges::min_element(dofs);
+      const auto block = block_dofs(id);
+      return block.empty() ? Index{-1} : *std::ranges::min_element(block);
     };
     by_min_dof_offsets_.assign(ovlp_->layer.size() + 1, 0);
     for (std::size_t id = 0; id < n_blocks; ++id)
