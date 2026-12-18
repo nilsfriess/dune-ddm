@@ -4,8 +4,8 @@
 #include "ddm/index.hh"
 #include "ddm/mat/local_mat.hh"
 #include "ddm/mat/pattern.hh"
+#include "ddm/matrix_partition.hh"
 #include "ddm/overlap.hh"
-#include "metis.h"
 
 #include <algorithm>
 #include <memory>
@@ -19,18 +19,13 @@ namespace ddm {
  *  are numbered by the region: region index r is the subdomain index subdomain_index(r). The region indices are in the
  *  same order as their subdomain indices.
  *
- *  A region only stores its own indices, so that a rank can have many regions, e.g. many local subdomains, whose sizes
- *  add up to about the size of its overlapping subdomain.
+ *  A region only stores its own indices, not a map of the whole overlapping subdomain, so the memory of a region grows
+ *  with its own size. A rank can therefore have many regions, e.g. many local subdomains.
  */
 class Region {
 public:
-  // The whole overlapping subdomain
-  static Region whole_subdomain(const Overlap& ovlp)
-  {
-    return whole_subdomain(static_cast<Index>(ovlp.layer.size()));
-  }
-
-  // All indices of a subdomain with subdomain_size indices, e.g. of a local subdomain in its own numbering
+  // All indices of a subdomain with subdomain_size indices, e.g. of the overlapping subdomain or of a local subdomain in
+  // its own numbering
   static Region whole_subdomain(Index subdomain_size)
   {
     Region r;
@@ -84,13 +79,15 @@ public:
   }
 
   // The region index of a subdomain index, -1 if it is not in the region. A binary search in the indices, so a loop over
-  // all indices of a region (e.g. in submatrix()) better fills a map from subdomain to region indices first.
+  // all indices of a region (e.g. in detail::extract_submatrix()) better fills a map from subdomain to region indices
+  // first.
   Index region_index(Index subdomain_index) const
   {
     DDM_ASSERT(0 <= subdomain_index && subdomain_index < subdomain_size_, "Region: subdomain index {} out of range for {} indices", subdomain_index, subdomain_size_);
     if (is_subdomain_) return subdomain_index;
     const auto it = std::ranges::lower_bound(indices_, subdomain_index);
-    return it != indices_.end() && *it == subdomain_index ? static_cast<Index>(it - indices_.begin()) : Index{-1};
+    if (it != indices_.end() && *it == subdomain_index) return static_cast<Index>(it - indices_.begin());
+    else return -1;
   }
 
   // Maps subdomain indices to region indices, e.g. to get the Dirichlet dofs in the numbering of the region. Indices
@@ -133,7 +130,8 @@ struct LocalSubdomain {
  *  (e.g. from overlapping_matrix()), only its pattern is used. This doesn't return the matrices, it only returns the
  *  regions. Use `submatrix` to extract the submatrix of a region.
  *
- *  1. METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets.
+ *  1. METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets, see
+ *     partition_matrix_graph().
  *  2. Minimal overlap: neighbouring parts share the indices on their interface. For every edge (i, j) of the graph with
  *     part(i) < part(j), i is also added to part j. These are the cores of the local subdomains. They overlap like the
  *     original index sets of the ranks from a partition of the elements, which share the dofs on their interface.
@@ -148,35 +146,11 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
   const auto n_ext = static_cast<Index>(ovlp.layer.size());
   DDM_CHECK(parts >= 1, "partition_matrix_with_overlap: need at least one part, got {}", parts);
   DDM_CHECK(A.rows() == n_ext && A.cols() == n_ext, "partition_matrix_with_overlap: matrix is {}x{}, but the overlapping index set has {} indices", A.rows(), A.cols(), n_ext);
-  if (parts == 1) return {LocalSubdomain{Region::whole_subdomain(ovlp), ovlp.layer}};
+  if (parts == 1) return {LocalSubdomain{Region::whole_subdomain(n_ext), ovlp.layer}};
 
   const auto& pattern = A.pattern();
   const Index n = ovlp.n_original;
-
-  // Extract the graph of the original indices in a format METIS understands
-  // TODO(20261127-155359): For DG, METIS can cut through elements, partition the elements instead
-  // TODO(20261127-123537): This assumes that the graph of A is symmetric
-  std::vector<idx_t> xadj(n + 1);
-  std::vector<idx_t> adjncy;
-  xadj[0] = 0;
-  for (Index i = 0; i < n; ++i) {
-    for (auto j : pattern.row(i))
-      if (static_cast<Index>(j) != i && static_cast<Index>(j) < n) adjncy.push_back(static_cast<idx_t>(j));
-    xadj[i + 1] = static_cast<idx_t>(adjncy.size());
-  }
-
-  idx_t nvtxs = n;
-  idx_t ncon = 1;
-  idx_t nparts = parts;
-  idx_t edgecut;
-  std::vector<idx_t> part(n);
-
-  idx_t options[METIS_NOPTIONS];
-  METIS_SetDefaultOptions(options);
-  options[METIS_OPTION_CONTIG] = 1;
-
-  auto ok = METIS_PartGraphKway(&nvtxs, &ncon, xadj.data(), adjncy.data(), nullptr, nullptr, nullptr, &nparts, nullptr, nullptr, options, &edgecut, part.data());
-  DDM_CHECK(ok == METIS_OK, "partition_matrix_with_overlap: METIS_PartGraphKway failed");
+  const auto part = partition_matrix_graph(A, n, parts);
 
   // The cores: the parts with minimal overlap. An index can be added to a core several times, the duplicates are
   // removed below
@@ -221,13 +195,15 @@ std::vector<LocalSubdomain> partition_matrix_with_overlap(const LocalMat<T>& A, 
 }
 
 namespace detail {
-/* The restriction of A to r (see submatrix()), from the entries csr = A.host_csr(). region_index is scratch with an
- * entry -1 for every index of the overlapping subdomain; it is filled for the indices of r and reset before returning.
+/* The restriction of A to r, as returned by submatrix() and submatrices(), from the entries csr = A.host_csr().
+ * region_index is scratch: it must have one entry per index of the subdomain r was created for (r.subdomain_size()),
+ * all of them -1. It is filled for the indices of r and reset before returning.
  */
 template <class T>
-std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const HostCsr<T>& csr, const Region& r, std::vector<Index>& region_index)
+std::shared_ptr<LocalMat<T>> extract_submatrix(const LocalMat<T>& A, const HostCsr<T>& csr, const Region& r, std::vector<Index>& region_index)
 {
   DDM_CHECK(A.rows() == r.subdomain_size() && A.cols() == r.subdomain_size(), "submatrix: matrix is {}x{}, but the region was created for {} indices", A.rows(), A.cols(), r.subdomain_size());
+  DDM_CHECK(std::ssize(region_index) == r.subdomain_size(), "submatrix: region_index has {} entries, but the region was created for {} indices", region_index.size(), r.subdomain_size());
   for (Index k = 0; k < r.size(); ++k) region_index[r.subdomain_index(k)] = k;
 
   // Calls f(row, col, value) for all entries in rows and columns of the region, in the numbering of the region
@@ -260,7 +236,7 @@ template <class T>
 std::shared_ptr<LocalMat<T>> submatrix(const LocalMat<T>& A, const Region& r)
 {
   std::vector<Index> region_index(A.rows(), -1);
-  return detail::submatrix(A, A.host_csr(), r, region_index);
+  return detail::extract_submatrix(A, A.host_csr(), r, region_index);
 }
 
 /** Returns submatrix(A, sd.region) for every local subdomain sd in subdomains, in the same order. The entries of A are
@@ -273,7 +249,7 @@ std::vector<std::shared_ptr<LocalMat<T>>> submatrices(const LocalMat<T>& A, std:
   std::vector<Index> region_index(A.rows(), -1);
   std::vector<std::shared_ptr<LocalMat<T>>> result;
   result.reserve(subdomains.size());
-  for (const auto& sd : subdomains) result.push_back(detail::submatrix(A, csr, sd.region, region_index));
+  for (const auto& sd : subdomains) result.push_back(detail::extract_submatrix(A, csr, sd.region, region_index));
   return result;
 }
 } // namespace ddm
