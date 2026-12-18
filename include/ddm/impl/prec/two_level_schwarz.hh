@@ -25,12 +25,18 @@ namespace ddm {
  *  - additive: z = M^{-1} r + Q r
  *  - deflated: y = M^{-1} r, z = y + Q (r - A y)
  *
+ *  The defaults of the fine level (fine.variant) and of coarse_mode depend on the coarse space. The MS-GFEM coarse
+ *  spaces (msgfem, msgfem_ring) are built to correct the error that the restricted fine level leaves, so they only make
+ *  sense with restricted + deflated, which is their default. For the others the default is additive + additive, the
+ *  combination that the theory of GenEO analyses; restricted + additive and restricted + deflated work for them too.
+ *
  *  Config:
- *  - coarse_mode:       additive | deflated (default additive)
+ *  - coarse_mode:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
  *  - coarse_space_type: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
  *  - overlap:           overlap of the fine level, takes precedence over fine.overlap
  *  - pou:               partition of unity of both levels, takes precedence over fine.pou
- *  - fine:              config of the fine level (see SchwarzPrec)
+ *  - fine:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem and
+ *                       msgfem_ring
  *  - coarse:            config of the coarse correction (see CoarseCorrection)
  *  - coarse_space:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
  *                       ring_coarse_space())
@@ -42,7 +48,7 @@ public:
   TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
       : Prec<T>(std::move(A))
       , setup_event_(start_setup_event())
-      , deflated_(parse_coarse_mode(config.get("coarse_mode", "additive")))
+      , deflated_(parse_coarse_mode(config.get("coarse_mode", is_msgfem(config) ? "deflated" : "additive")))
       , schwarz_(fine_config(config), this->mat(), /*defer_factorization=*/true)
       , tmp_(this->mat()->create_domain_vector())
       , res_(this->mat()->create_range_vector())
@@ -127,6 +133,13 @@ private:
     return false;
   }
 
+  // Whether the coarse space is one of MS-GFEM's, which changes the defaults of the fine variant and the coarse mode
+  static bool is_msgfem(const Dune::ParameterTree& config)
+  {
+    const auto type = config.get("coarse_space_type", "nicolaides");
+    return type == "msgfem" || type == "msgfem_ring";
+  }
+
   static bool parse_coarse_mode(const std::string& mode)
   {
     DDM_CHECK(mode == "additive" || mode == "deflated", "two-level schwarz: unknown coarse_mode '{}', expected 'additive' or 'deflated'", mode);
@@ -144,6 +157,7 @@ private:
       const auto& pou = config.sub("pou");
       for (const auto& key : pou.getValueKeys()) fine["pou." + key] = pou[key];
     }
+    if (is_msgfem(config) && !fine.hasKey("variant")) fine["variant"] = "restricted";
     const int overlap = fine.get("overlap", 1);
     DDM_CHECK(overlap >= 1, "two-level schwarz: the overlap must be at least 1, got {}", overlap);
     return fine;
