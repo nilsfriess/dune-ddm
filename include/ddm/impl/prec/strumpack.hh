@@ -119,7 +119,8 @@ private:
     detail::check_strumpack(solver_.solve(static_cast<int>(R.cols()), as_istl(R).data().data(), n, as_istl(Z).data().data(), n), "solve");
   }
 
-  // The first call sets the matrix, later ones only update its values, so STRUMPACK reuses the reordering
+  /// Factorizes the matrix. The first call sets the matrix, later ones only update its values, so STRUMPACK reuses the
+  /// reordering.
   void do_update() override
   {
     Logger::ScopedLog sl{factorize_event_};

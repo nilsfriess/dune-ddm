@@ -177,10 +177,12 @@ inline std::string_view to_string(Spectra::CompInfo info)
 }
 } // namespace detail::spectra
 
-/** Eigensolver based on Spectra's shift-invert Lanczos for generalised symmetric or Hermitian problems (see
- *  detail::spectra::HermGEigsShiftSolver). The shifted matrix A - sigma B is solved with create_subproblem_solver(),
- *  configured by the subtrees "solver" and "prec" (default: exact solve). Runs on the host, so the matrices must support
- *  host_csr(). See Eigensolver for the other parameters.
+/** Eigensolver based on Spectra's shift-invert Lanczos for generalised symmetric or Hermitian problems.
+ *
+ *  It uses Spectra's SymGEigsShiftSolver, adapted to a real shift so that it also works for complex Hermitian problems.
+ *  The shifted matrix A - sigma B is solved with create_subproblem_solver(), configured by the subtrees "solver" and
+ *  "prec" (default: exact solve). Runs on the host, so the matrices must support host_csr(). A threshold is not
+ *  supported, see LanczosEigensolver for that. See Eigensolver for the other parameters.
  */
 template <class T>
 class SpectraEigensolver final : public Eigensolver<T> {

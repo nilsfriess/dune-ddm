@@ -25,7 +25,7 @@
 #include <vector>
 
 namespace ddm {
-// An overlapping index set, as created by extend_overlap()
+/// An overlapping index set, as created by extend_overlap()
 struct Overlap {
   std::shared_ptr<Communication> comm; ///< communication on the overlapping index set
   std::vector<int> layer;              ///< for every overlapping index: 0 for the original ones, k for the ones added in round k

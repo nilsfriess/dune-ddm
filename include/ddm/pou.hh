@@ -15,12 +15,14 @@
 #include <vector>
 
 namespace ddm {
-/** Returns the distance-based partitions of unity on the local subdomains of the overlapping index set of ovlp (see
- *  partition_matrix_with_overlap()), i.e. the diagonal of D_j for each of our local subdomains j, with
- *  sum_j R_j^T D_j R_j = I over the local subdomains of all ranks. D_j decreases linearly from the core of subdomain j
- *  towards the outside and is positive exactly on its first k layers (layer < k), zero on all others. Collective.
+/** Returns the distance-based partitions of unity on the local subdomains of the overlapping index set of `ovlp`.
  *
- *  A_ovlp is the matrix on the overlapping index set, it is only used to create the vectors, so that they have its
+ *  The local subdomains are those of partition_matrix_with_overlap(). The result is the diagonal of D_j for each of our
+ *  local subdomains j, with sum_j R_j^T D_j R_j = I over the local subdomains of all ranks. D_j decreases linearly from
+ *  the core of subdomain j towards the outside and is positive exactly on its first k layers (layer < k), zero on all
+ *  others. Collective.
+ *
+ *  `A_ovlp` is the matrix on the overlapping index set. It is only used to create the vectors, so that they have its
  *  backend.
  *
  *  Config (read directly from config, so the caller passes the subtree of the partition of unity):

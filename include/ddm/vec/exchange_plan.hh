@@ -14,40 +14,44 @@ namespace ddm {
 template <class T>
 class MultiVec;
 
-// The type of the reduction operation
+/// How the received values are combined with the values in the vector, see ExchangePlan::unpack()
 enum class ReductionOperation : std::uint8_t {
-  None,
-  Addition,
+  None,     ///< the received values overwrite them
+  Addition, ///< the received values are added to them
 };
 
-// The backend-specific part of an exchange between ranks: holds the per-peer message buffers in the memory space of
-// the vector and moves the values between the vector and these buffers. Created by MultiVec::make_exchange_plan() for
-// a multivector with one column (the multivector of a Vec), the MPI communication itself is done by the caller.
+/** The backend-specific part of an exchange between ranks.
+ *
+ *  It holds the per-peer message buffers in the memory space of the vector and moves the values between the vector and
+ *  these buffers. It is created by MultiVec::make_exchange_plan() for a multivector with one column (the multivector of
+ *  a Vec). The MPI communication itself is done by the caller.
+ */
 template <class T>
 class ExchangePlan {
 public:
-  using Buffers = std::unordered_map<int, std::span<T>>; // peer -> buffer
+  using Buffers = std::unordered_map<int, std::span<T>>; ///< peer -> buffer
 
   virtual ~ExchangePlan() = default;
   ExchangePlan(const ExchangePlan&) = delete;
   ExchangePlan& operator=(const ExchangePlan&) = delete;
 
-  // Gathers the values of v at the send indices into the send buffers. The buffers can be handed to MPI as soon as
-  // this returns.
+  /// Gathers the values of `v` at the send indices into the send buffers. The buffers can be handed to MPI as soon as
+  /// this returns.
   virtual const Buffers& pack(MultiVec<T>& v) = 0;
 
-  // The buffers the values from the peers are received into
+  /// The buffers the values from the peers are received into
   virtual const Buffers& recv_buffers() = 0;
 
-  // Writes the received values to v at the recv indices, combined with the values in v according to op. The values
-  // are in place when this returns.
+  /// Writes the received values to `v` at the recv indices, combined with the values in `v` according to `op`. The
+  /// values are in place when this returns.
   virtual void unpack(MultiVec<T>& v, ReductionOperation op) = 0;
 
 protected:
   ExchangePlan() = default;
 };
 
-// Plan for vectors whose data can be accessed through host views, i.e. any vector. The buffers live in host memory.
+/// An exchange plan that accesses the vector through host views, so it works for every backend. The buffers live in
+/// host memory.
 template <class T>
 class HostExchangePlan final : public ExchangePlan<T> {
   using Buffers = typename ExchangePlan<T>::Buffers;

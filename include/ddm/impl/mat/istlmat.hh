@@ -84,7 +84,7 @@ private:
     }
   }
 
-  // Assembling a host ISTL matrix is a no-op
+  /// Does nothing: the values are added to the ISTL matrix in host memory in place
   void do_assemble() override {}
 
   void do_zero_rows(std::span<const Index> rows, T diag) override

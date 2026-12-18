@@ -50,7 +50,8 @@ namespace ddm {
 template <class T>
 class SchwarzPrec final : public Prec<T> {
 public:
-  // Collective
+  /// Builds the overlapping subdomains and, unless `defer_factorization` is set, sets up the subdomain solvers.
+  /// Collective.
   SchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, bool defer_factorization = false)
       : Prec<T>(std::move(A))
       , config_(config)
@@ -69,59 +70,59 @@ public:
     do_update();
   }
 
-  // On a single rank, the matrix is sequential, and so is the preconditioner
+  /// The category of the matrix: on a single rank, the matrix is sequential, and so is the preconditioner
   Dune::SolverCategory::Category category() const override
   {
     return this->mat()->category();
   }
 
-  // Get the overlap object, containing the overlapping communication and the layer information
+  /// The overlapping index set of the rank, with its communication and its layers
   std::shared_ptr<const Overlap> get_overlap() const
   {
     return ovlp_;
   }
 
-  // Get the overlapping matrices
+  /// The matrices of the local subdomains, one per local subdomain
   std::vector<std::shared_ptr<const Mat<T>>> get_overlapping_mats() const
   {
     return A_subs_;
   }
 
-  // Get the matrix on the overlapping index set of the rank, i.e. on the union of the local subdomains. With a single
-  // local subdomain, this is the matrix of that subdomain (so with eliminate_boundary, it has identity rows on the
-  // outermost layer)
+  /// The matrix on the overlapping index set of the rank, i.e. on the union of the local subdomains. With a single
+  /// local subdomain, this is the matrix of that subdomain (so with `eliminate_boundary`, it has identity rows on the
+  /// outermost layer).
   std::shared_ptr<const LocalMat<T>> get_full_overlapping_mat() const
   {
     return A_full_;
   }
 
-  // Get the local subdomains (see partition_matrix_with_overlap())
+  /// The local subdomains, see partition_matrix_with_overlap()
   const std::vector<LocalSubdomain>& get_subdomains() const
   {
     return subdomains_;
   }
 
-  // Get the partitions of unity on the local subdomains (empty with overlap 0)
+  /// The partitions of unity on the local subdomains, empty with overlap 0
   std::vector<std::shared_ptr<const Vec<T>>> get_pous() const
   {
     return pous_;
   }
 
-  // Get the number of local subdomains per MPI rank
+  /// The number of local subdomains per MPI rank
   int get_local_subdomains() const
   {
     return local_subdomains_;
   }
 
-  // Get the subdomain solvers, sets them up if that has not happened yet (see setup_solvers())
+  /// The solvers of the local subdomains. Sets them up if that has not happened yet, see setup_solvers().
   std::vector<std::shared_ptr<Solver<T>>> get_subdomain_solvers()
   {
     setup_solvers();
     return solvers_;
   }
 
-  // Sets up the subdomain solvers (e.g. factorises A_i) if that has not happened yet. Not collective, the subdomain
-  // solver is sequential
+  /// Sets up the subdomain solvers (e.g. factorises A_i) if that has not happened yet. Not collective, the subdomain
+  /// solvers are sequential.
   void setup_solvers()
   {
     if (not solvers_.empty()) return;
@@ -133,8 +134,8 @@ public:
     }
   }
 
-  // True if the outermost layer is eliminated (see eliminate_boundary), i.e. the subdomain solver also computes harmonic
-  // extensions from that layer
+  /// Whether the outermost layer is eliminated (see `eliminate_boundary`). Then the subdomain solver also computes
+  /// harmonic extensions from that layer.
   bool eliminates_boundary() const
   {
     return eliminate_boundary_;
@@ -154,7 +155,7 @@ private:
     return *this->mat()->communication();
   }
 
-  // Collective
+  /// Implements apply() for one vector. Collective.
   void do_apply(Vec<T>& z, const Vec<T>& r) override
   {
     setup_solvers(); // before the apply event starts, so a deferred setup is not counted as apply time
@@ -198,8 +199,8 @@ private:
     if (restricted_) pous_[j]->pointwise_mult(x, x);
   }
 
-  // Collective. The overlapping index set is kept, the subdomain matrix is rebuilt and its solver is set up again (with
-  // defer_factorization only on its next use)
+  /// Rebuilds the subdomain matrices and sets up their solvers again, with `defer_factorization` only on their next
+  /// use. The overlapping index set and the local subdomains are kept. Collective.
   void do_update() override
   {
     {

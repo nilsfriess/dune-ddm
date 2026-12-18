@@ -44,7 +44,7 @@ namespace ddm {
 template <class T>
 class TwoLevelSchwarzPrec final : public Prec<T> {
 public:
-  // Collective
+  /// Sets up the fine level, the coarse space and the coarse correction. Collective.
   TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
       : Prec<T>(std::move(A))
       , setup_event_(start_setup_event())
@@ -107,7 +107,7 @@ public:
     logger.endEvent(setup_event_);
   }
 
-  // On a single rank, the matrix is sequential, and so is the preconditioner
+  /// The category of the matrix: on a single rank, the matrix is sequential, and so is the preconditioner
   Dune::SolverCategory::Category category() const override
   {
     return this->mat()->category();

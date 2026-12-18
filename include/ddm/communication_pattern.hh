@@ -27,7 +27,7 @@ public:
     std::vector<int> recv_idx; ///< indices we receive from the peer
   };
 
-  using IndexMap = std::unordered_map<int, PeerIndices>;
+  using IndexMap = std::unordered_map<int, PeerIndices>; ///< peer -> the indices exchanged with it
 
   CommunicationPattern(MPI_Comm comm_, const std::vector<CommunicationNodes>& roots)
   {
@@ -69,6 +69,7 @@ public:
   /// cannot be confused with any other traffic on the communicator that was passed in.
   MPI_Comm communicator() const { return comm; }
 
+  /// The ranks that share at least one index with us, i.e. the peers of the reduction
   const std::vector<int>& neighbours() const { return neighbours_; }
 
 private:

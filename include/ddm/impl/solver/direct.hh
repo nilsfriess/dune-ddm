@@ -10,7 +10,10 @@
 #include <memory>
 
 namespace ddm {
-// A solver that applies one step of a preconditioner. Usually that preconditioner is a direct solver
+/** A solver that applies its preconditioner once: `x = P^{-1} b`, the initial guess is not used.
+ *
+ *  Usually the preconditioner is a direct solver, e.g. `type = lu`, so that the solve is exact.
+ */
 template <class T>
 class DirectSolver final : public Solver<T> {
 public:

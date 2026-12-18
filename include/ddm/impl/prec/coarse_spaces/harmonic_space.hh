@@ -27,16 +27,24 @@
 #endif
 
 namespace ddm {
-// The space H of discrete A-harmonic functions on the index set of A, e.g. the overlapping subdomain or a Region of it:
-// (A u)_i = 0 for the interior dofs, u_i = 0 for the Dirichlet dofs, the boundary dofs are free.
+/** The space H of discrete A-harmonic functions on the index set of A.
+ *
+ *  The index set is e.g. the overlapping subdomain or a Region of it. A function u is in H if `(A u)_i = 0` for the
+ *  interior dofs and `u_i = 0` for the Dirichlet dofs. The boundary dofs are free.
+ */
 template <class T>
 class HarmonicSpace {
 public:
-  // A:         the operator that defines harmonicity (e.g. the overlapping matrix of the actual operator or its
-  //            restriction to a region), only its rows of the interior dofs are used
-  // boundary:  the free dofs (e.g. the outermost layer of the overlapping subdomain) without the Dirichlet dofs, sorted
-  // dirichlet: the Dirichlet dofs, sorted
-  // A_dir:     solver for A with identity rows on boundary \cup dirichlet, nullptr if not available
+  /** The space for the operator `A` with the given boundary and Dirichlet dofs. All other dofs are interior dofs.
+   *
+   *  @param A         the operator that defines harmonicity (e.g. the overlapping matrix of the actual operator or its
+   *                   restriction to a region). Only its rows of the interior dofs are used.
+   *  @param boundary  the free dofs (e.g. the outermost layer of the overlapping subdomain) without the Dirichlet dofs,
+   *                   sorted
+   *  @param dirichlet the Dirichlet dofs, sorted
+   *  @param A_dir     solver for `A` with identity rows on the boundary and the Dirichlet dofs, `nullptr` if not
+   *                   available. project() and project_transposed() need it.
+   */
   HarmonicSpace(std::shared_ptr<const Mat<T>> A, std::vector<Index> boundary, std::vector<Index> dirichlet, std::shared_ptr<Solver<T>> A_dir = nullptr)
       : A_(std::move(A))
       , boundary_(std::move(boundary))
@@ -66,28 +74,34 @@ public:
     DDM_ASSERT(sum == std::size_t(A_->rows()), "HarmonicSpace: the sum of the number of partitioned dofs {} does not equal the total number of dofs in the subdomain {}", sum, A_->rows());
   }
 
+  /// The operator A that defines harmonicity
   const Mat<T>& constraint_matrix() const
   {
     return *A_;
   }
+  /// The boundary dofs, sorted
   std::span<const Index> boundary() const
   {
     return boundary_;
   }
+  /// The Dirichlet dofs, sorted
   std::span<const Index> dirichlet() const
   {
     return dirichlet_;
   }
+  /// The interior dofs, i.e. those that are neither boundary nor Dirichlet dofs, sorted
   std::span<const Index> interior() const
   {
     return interior_;
   }
+  /// Whether the solver `A_dir` is available, which project() and project_transposed() need
   bool can_project() const
   {
     return A_dir_ != nullptr;
   }
 
-  // Y[:] = harmonic function with the boundary values of X[:] (projection onto H). Requires A_dir
+  /// Projects the columns of `X` onto H: column j of `Y` becomes the function in H with the boundary values of column
+  /// j of `X`. Requires `A_dir`.
   void project(const MultiVec<T>& X, MultiVec<T>& Y) const
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Harmonic space", "project")};
@@ -106,14 +120,14 @@ public:
     A_dir_->solve(*rhs_, Y);
   }
 
-  // y = harmonic function with the boundary values of x (projection onto H). Requires A_dir
+  /// Projects `x` onto H: `y` becomes the function in H with the boundary values of `x`. Requires `A_dir`.
   void project(const Vec<T>& x, Vec<T>& y) const
   {
     project(x.multivec(), y.multivec());
   }
 
-  // Y = transpose of project() applied to X: the boundary values of A_dir^{-T} X, zero elsewhere.
-  // Requires A_dir and that its solver supports solve_transposed()
+  /// Applies the transpose of project() to `X`: `Y` holds the boundary values of `A_dir^{-T} X`, and zero elsewhere.
+  /// Requires `A_dir`, and that its solver supports solve_transposed().
   void project_transposed(const MultiVec<T>& X, MultiVec<T>& Y) const
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Harmonic space", "project transposed")};
@@ -130,8 +144,8 @@ public:
       for (auto idx : boundary_) y_host(idx, k) = tmp_host(idx, k);
   }
 
-  // y = transpose of project() applied to x: the boundary values of A_dir^{-T} x, zero elsewhere.
-  // Requires A_dir and that its solver supports solve_transposed()
+  /// Applies the transpose of project() to `x`: `y` holds the boundary values of `A_dir^{-T} x`, and zero elsewhere.
+  /// Requires `A_dir`, and that its solver supports solve_transposed().
   void project_transposed(const Vec<T>& x, Vec<T>& y) const
   {
     project_transposed(x.multivec(), y.multivec());

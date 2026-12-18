@@ -89,7 +89,7 @@ private:
     solve(transposed_system, R.cols(), as_istl(R).data().data(), as_istl(Z).data().data());
   }
 
-  // The first call analyses and factorizes the matrix, later ones only factorize it, so PARDISO reuses the analysis
+  /// Factorizes the matrix. The first call also analyses it, later ones reuse the analysis.
   void do_update() override
   {
     Logger::ScopedLog sl{factorize_event_};

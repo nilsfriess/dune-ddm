@@ -90,7 +90,7 @@ private:
   Dune::UMFPack<Dune::Experimental::BCRSMatrix<T>> solver_;
 };
 
-// UMFPACK can't handle float, so we create a template specialisation that just throws when constructed
+/// UMFPACK does not support float, so this specialization throws when it is constructed
 template <>
 class UMFPACKPrec<float> final : public Prec<float> {
 public:

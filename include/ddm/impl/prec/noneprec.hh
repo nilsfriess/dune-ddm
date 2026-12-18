@@ -16,9 +16,9 @@ public:
   {
   }
 
+  /// The category of the matrix: copying works in sequential and in parallel
   Dune::SolverCategory::Category category() const override
   {
-    // This works in sequential and in parallel, so category is whatever the matrix reports
     return this->mat()->category();
   }
 

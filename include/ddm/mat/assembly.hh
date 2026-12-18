@@ -31,9 +31,9 @@ public:
   std::span<const T> values(std::size_t b) const { return {values_.data() + value_offsets_[b], values_.data() + value_offsets_[b + 1]}; }
 
 private:
-  std::vector<Index> dof_offsets_{0};   // dofs belonging to block i are at dofs_[dof_offsets_[i], dof_offsets[i+1])
+  std::vector<Index> dof_offsets_{0};   // the dofs of block i are dofs_[dof_offsets_[i], dof_offsets_[i + 1])
   std::vector<Index> value_offsets_{0}; // same for values_
   std::vector<Index> dofs_;
-  std::vector<T> values_; // the values for the blocks; stored as a coniguous array (individual blocks are column-major)
+  std::vector<T> values_; // the values of the blocks, one after the other; each block is column-major
 };
 } // namespace ddm

@@ -43,7 +43,7 @@
 #include <utility>
 #include <vector>
 
-// A formatter for std::complex<T>
+/// Formats a complex number as "(re,im)"
 template <typename T>
 struct std::formatter<std::complex<T>, char> {
   constexpr auto parse(std::format_parse_context& ctx) { return ctx.begin(); }
@@ -52,15 +52,19 @@ struct std::formatter<std::complex<T>, char> {
 };
 
 /**
- * @brief Simple logging namespace to replace spdlog dependency
+ * @brief Logging of messages with MPI rank awareness.
  *
- * Provides basic logging functionality with MPI rank awareness.
- * Supports format strings and different log levels.
+ * Messages are std::format format strings and have a log level. By default they are printed on rank 0 only, the
+ * functions ending in _all print them on all ranks.
  */
 namespace logger {
 
-// print is for output the user explicitly asked for (e.g. with a config flag like print_eigenvalues): it is above all
-// other levels, so it is printed at every level except off.
+/** The log levels, from the most to the least detailed.
+ *
+ *  A message is printed if its level is at least the current level (see set_level(), and the environment variable
+ *  LOG_LEVEL). `print` is for output the user explicitly asked for (e.g. with a config flag like print_eigenvalues): it
+ *  is above all other levels, so it is printed at every level except `off`.
+ */
 enum class Level { trace = 0, debug = 1, info = 2, warn = 3, error = 4, print = 5, off = 6 };
 
 namespace detail {
@@ -149,17 +153,18 @@ std::string join(const Range& range, std::string_view separator = ", ")
   return result;
 }
 
-// Set log level
+/// Sets the current log level
 inline void set_level(Level level) { detail::current_level = level; }
 
-// Get current log level
+/// The current log level
 inline Level get_level()
 {
   detail::ensure_initialized();
   return detail::current_level;
 }
 
-// Initialize with MPI rank (optional, auto-initialized on first use)
+/// Initializes the logger with the MPI rank and reads the level from LOG_LEVEL. Optional: the first message does this
+/// with the rank in MPI_COMM_WORLD.
 inline void init(int rank)
 {
   detail::mpi_rank = rank;
@@ -167,14 +172,14 @@ inline void init(int rank)
   detail::initialized = true;
 }
 
-// Increase the indentation of the logger (by two spaces)
+/// Increases the indentation of the messages by two spaces
 inline void increase_indent()
 {
   std::lock_guard<std::mutex> lock(detail::log_mutex);
   detail::indentation += 2;
 }
 
-// Increase the indentation of the logger (by two spaces)
+/// Decreases the indentation of the messages by two spaces
 inline void decrease_indent()
 {
   std::lock_guard<std::mutex> lock(detail::log_mutex);
@@ -182,83 +187,101 @@ inline void decrease_indent()
   detail::indentation = std::max(detail::indentation, 0);
 }
 
-// Logging functions for rank 0 only.
-//
-// The message is a std::format format string: it is checked against the argument types at
-// compile time, and the arguments need a std::formatter (which is not the same thing as an
-// operator<<; see join() above for containers).
+/// @name Logging on rank 0
+/// The message is a std::format format string: it is checked against the argument types at compile time, and the
+/// arguments need a std::formatter (which is not the same thing as an operator<<; see join() for containers).
+///@{
+
+/// Logs at level Level::trace
 template <typename... Args>
 void trace(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::trace, false, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::debug
 template <typename... Args>
 void debug(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::debug, false, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::info
 template <typename... Args>
 void info(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::info, false, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::warn
 template <typename... Args>
 void warn(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::warn, false, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::error
 template <typename... Args>
 void error(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::error, false, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::print
 template <typename... Args>
 void print(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::print, false, message, std::forward<Args>(args)...);
 }
 
-// Logging functions for all ranks
+///@}
+
+/// @name Logging on all ranks
+/// Like the functions above, but every rank prints the message.
+///@{
+
+/// Logs at level Level::trace on all ranks
 template <typename... Args>
 void trace_all(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::trace, true, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::debug on all ranks
 template <typename... Args>
 void debug_all(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::debug, true, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::info on all ranks
 template <typename... Args>
 void info_all(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::info, true, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::warn on all ranks
 template <typename... Args>
 void warn_all(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::warn, true, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::error on all ranks
 template <typename... Args>
 void error_all(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::error, true, message, std::forward<Args>(args)...);
 }
 
+/// Logs at level Level::print on all ranks
 template <typename... Args>
 void print_all(std::format_string<Args...> message, Args&&... args)
 {
   detail::log_impl(Level::print, true, message, std::forward<Args>(args)...);
 }
+///@}
 
 } // namespace logger
 
@@ -333,6 +356,7 @@ public:
   Logger& operator=(Logger&&) = delete;
   ~Logger() = default;
 
+  /// A timed event, see registerEvent()
   struct Event {
     std::string name;
 
@@ -342,9 +366,10 @@ public:
     int depth = 0; ///< number of starts without a matching end; only the outermost start and end are timed
   };
 
+  /// A named group of events, see registerFamily()
   struct Family {
     std::string name;
-    std::deque<Event> events; // deque: registering an event must not invalidate pointers to the existing ones
+    std::deque<Event> events; ///< a deque, so that registering an event does not invalidate pointers to the others
   };
 
   /**
@@ -445,14 +470,18 @@ public:
     else return registerEvent(family_name, event_name);
   }
 
-  // Events can be nested (e.g. a solver used inside a preconditioner of the same solver type): a start while the event
-  // is running only increases the nesting depth, and only the outermost start and end are timed and counted.
+  /** Starts timing `event`.
+   *
+   *  Events can be nested (e.g. a solver used inside a preconditioner of the same solver type): a start while the event
+   *  is running only increases the nesting depth, and only the outermost start and end are timed and counted.
+   */
   void startEvent(Event* event)
   {
     if (event->depth++ > 0) return;
     event->last_start = std::chrono::steady_clock::now();
   }
 
+  /// Stops timing `event`, see startEvent(). Aborts if the event is not running.
   void endEvent(Event* event)
   {
     if (event->depth == 0) {
@@ -472,6 +501,7 @@ public:
    *  wants such a barrier calls phase_barrier(), which does nothing unless barriers are enabled.
    */
   void set_phase_barriers(bool enabled) { phase_barriers_ = enabled; }
+  /// Whether phase barriers are enabled, see set_phase_barriers()
   bool phase_barriers() const { return phase_barriers_; }
 
   //! MPI_Barrier(comm) if phase barriers are enabled (see set_phase_barriers()), otherwise nothing. Collective
@@ -493,14 +523,18 @@ public:
     stats_.emplace_back(name, value);
   }
 
-  // Detailed setup statistics are optional. Reading /proc and computing extra residuals affect timings.
+  /// Enables the detailed setup statistics of diagnostic() and record_memory(), off by default. Reading /proc and
+  /// computing extra residuals affect the timings.
   void set_diagnostics(bool enabled) { diagnostics_ = enabled; }
+  /// Whether the detailed setup statistics are enabled, see set_diagnostics()
   bool diagnostics() const { return diagnostics_; }
 
-  // Distinguish e.g. the factors of fine/0, coarse space/0/Lanczos and coarse correction on the same rank.
-  // Like ScopedLog, this assumes setup is sequential within each rank. Existing event and stat names are unchanged.
-  // The scope appends "name/" (and "index/") to the prefix of diagnostic(), and its destructor restores the prefix of
-  // the enclosing scope.
+  /** Appends "name/" (and "index/") to the prefix of diagnostic() until the scope ends.
+   *
+   *  This distinguishes e.g. the factors of fine/0, coarse space/0/Lanczos and coarse correction on the same rank. The
+   *  destructor restores the prefix of the enclosing scope. Like ScopedLog, this assumes that the setup is sequential
+   *  within each rank. Only the names of diagnostic() get the prefix, those of events and of set_stat() do not.
+   */
   class DiagnosticScope {
   public:
     explicit DiagnosticScope(std::string_view name, std::optional<std::size_t> index = {})
@@ -521,14 +555,18 @@ public:
     std::size_t size_;
   };
 
+  /// The prefix of diagnostic(), see DiagnosticScope
   const std::string& diagnostic_prefix() const { return diagnostic_prefix_; }
 
+  /// Records `value` with set_stat() under the prefix of the current DiagnosticScope followed by `name`, if the
+  /// diagnostics are enabled
   void diagnostic(std::string_view name, double value)
   {
     if (diagnostics_) set_stat(diagnostic_prefix_ + std::string(name), value);
   }
 
-  // A snapshot of live resident memory and the process high-water mark so far. Neither is a phase-local peak.
+  /// Records a snapshot of the live resident memory and the process high-water mark so far with diagnostic(), under
+  /// `memory/{phase}/`. Neither is a phase-local peak.
   void record_memory(std::string_view phase)
   {
     if (!diagnostics_) return;

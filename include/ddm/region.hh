@@ -21,8 +21,8 @@ namespace ddm {
  */
 class Region {
 public:
-  // All indices of a subdomain with subdomain_size indices, e.g. of the overlapping subdomain or of a local subdomain in
-  // its own numbering
+  /// All indices of a subdomain with `subdomain_size` indices, e.g. of the overlapping subdomain or of a local subdomain
+  /// in its own numbering
   static Region whole_subdomain(Index subdomain_size)
   {
     Region r;
@@ -33,7 +33,7 @@ public:
     return r;
   }
 
-  // The given indices of an overlapping subdomain with subdomain_size indices, they must be ascending
+  /// The given indices of an overlapping subdomain with `subdomain_size` indices. They must be ascending.
   static Region from_indices(Index subdomain_size, std::vector<Index> indices)
   {
     DDM_CHECK(std::ranges::is_sorted(indices) && std::ranges::adjacent_find(indices) == indices.end(), "Region::from_indices: the indices must be ascending");
@@ -44,40 +44,40 @@ public:
     return r;
   }
 
-  // True if the region was created with whole_subdomain()
+  /// Whether the region was created with whole_subdomain()
   bool is_subdomain() const
   {
     return is_subdomain_;
   }
 
-  // The number of indices in the region
+  /// The number of indices in the region
   Index size() const
   {
     return std::ssize(indices_);
   }
 
-  // The number of indices in the overlapping subdomain the region was created for
+  /// The number of indices in the overlapping subdomain the region was created for
   Index subdomain_size() const
   {
     return subdomain_size_;
   }
 
-  // The subdomain index of every region index, ascending
+  /// The subdomain index of every region index, ascending
   std::span<const Index> indices() const
   {
     return indices_;
   }
 
-  // The subdomain index of a region index
+  /// The subdomain index of a region index
   Index subdomain_index(Index region_index) const
   {
     DDM_ASSERT(0 <= region_index && region_index < size(), "Region: region index {} out of range for {} indices", region_index, size());
     return indices_[region_index];
   }
 
-  // The region index of a subdomain index, -1 if it is not in the region. A binary search in the indices, so a loop over
-  // all indices of a region (e.g. in detail::extract_submatrix()) better fills a map from subdomain to region indices
-  // first.
+  /// The region index of a subdomain index, -1 if it is not in the region. This is a binary search in the indices, so
+  /// a loop over all indices of a region should rather fill a map from subdomain to region indices first, as
+  /// submatrix() does.
   Index region_index(Index subdomain_index) const
   {
     DDM_ASSERT(0 <= subdomain_index && subdomain_index < subdomain_size_, "Region: subdomain index {} out of range for {} indices", subdomain_index, subdomain_size_);
@@ -87,8 +87,8 @@ public:
     else return -1;
   }
 
-  // Maps subdomain indices to region indices, e.g. to get the Dirichlet dofs in the numbering of the region. Indices
-  // that are not in the region are left out, the others keep their order
+  /// Maps subdomain indices to region indices, e.g. to get the Dirichlet dofs in the numbering of the region. Indices
+  /// that are not in the region are left out, the others keep their order.
   std::vector<Index> region_indices(std::span<const Index> subdomain_indices) const
   {
     std::vector<Index> result;
@@ -97,9 +97,12 @@ public:
     return result;
   }
 
-  // Converts inner, a region of this region (created for size() indices), to a region of the subdomain this region was
-  // created for. It has the same indices in the same order, e.g. a ring of a local subdomain as a region of the
-  // overlapping subdomain of the rank
+  /** Converts `inner`, a region of this region (created for size() indices), to a region of the subdomain this region
+   *  was created for.
+   *
+   *  The result has the same indices in the same order, e.g. a ring of a local subdomain as a region of the
+   *  overlapping subdomain of the rank.
+   */
   Region to_subdomain(const Region& inner) const
   {
     DDM_CHECK(inner.subdomain_size() == size(), "Region::to_subdomain: inner was created for {} indices, but this region has {}", inner.subdomain_size(), size());
@@ -119,13 +122,13 @@ private:
  *  layer of each of its indices.
  */
 struct LocalSubdomain {
-  Region region;
+  Region region;          ///< the indices of the local subdomain in the overlapping index set
   std::vector<int> layer; ///< for every region index: 0 in the core, k for the indices added in round k (at most ovlp.layers)
 };
 
 /** Splits the overlapping subdomain of ovlp into `parts` local subdomains. A is the matrix on the overlapping index set
  *  (e.g. from overlapping_matrix()), only its pattern is used. This doesn't return the matrices, it only returns the
- *  regions. Use `submatrix` to extract the submatrix of a region.
+ *  regions. Use submatrix() or submatrices() to extract the submatrices of the regions.
  *
  *  1. METIS partitions the original indices of ovlp (the first ovlp.n_original) into `parts` disjoint sets, see
  *     partition_matrix_graph().

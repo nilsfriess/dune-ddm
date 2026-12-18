@@ -22,26 +22,30 @@ namespace ddm {
 template <class T>
 class IstlMultiVec;
 
-// Only valid for multivectors with backend() == BackendId::istl, see as_istl() for vectors
+/// The ISTL multivector behind `X`. Only valid if `X.backend()` is BackendId::istl.
 template <class T>
 IstlMultiVec<T>& as_istl(MultiVec<T>& X)
 {
   return static_cast<IstlMultiVec<T>&>(X);
 }
 
+/// The ISTL multivector behind `X`. Only valid if `X.backend()` is BackendId::istl.
 template <class T>
 const IstlMultiVec<T>& as_istl(const MultiVec<T>& X)
 {
   return static_cast<const IstlMultiVec<T>&>(X);
 }
 
-// The multivector of a vector with backend() == BackendId::istl, its data() are the entries of the vector
+/// The ISTL multivector behind `v`, whose data() are the entries of `v`. Only valid if `v.backend()` is
+/// BackendId::istl.
 template <class T>
 IstlMultiVec<T>& as_istl(Vec<T>& v)
 {
   return as_istl(v.multivec());
 }
 
+/// The ISTL multivector behind `v`, whose data() are the entries of `v`. Only valid if `v.backend()` is
+/// BackendId::istl.
 template <class T>
 const IstlMultiVec<T>& as_istl(const Vec<T>& v)
 {
@@ -63,11 +67,12 @@ public:
     return BackendId::istl;
   }
 
-  // The data, column by column
+  /// The data, column by column
   std::span<T> data()
   {
     return data_;
   }
+  /// The data, column by column
   std::span<const T> data() const
   {
     return data_;
@@ -245,7 +250,7 @@ private:
       for (std::size_t i = 0; i < n; ++i) data_[c * n + i] *= d_istl[i];
   }
 
-  // The data is in host memory already, so there is nothing to copy
+  /// Returns the data without copying, since it is in host memory already
   std::span<T> acquire_host(Access /*mode*/) override
   {
     return data_;

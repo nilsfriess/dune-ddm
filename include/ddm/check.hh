@@ -41,8 +41,12 @@ constexpr void ignore_unused(Ts&&...) noexcept
     ::ddm::detail::ignore_unused(__VA_ARGS__);                                                                                                                                                         \
   } while (0)
 
-// DDM_ASSERT is for assertions that reveal a bug if they fire. It calls std::abort() if the assertion fails
+/** Checks an assertion that reveals a bug in the library if it fails. Prints the message, formatted with std::format(),
+ *  and calls std::abort() if `cond` is false.
+ */
 #define DDM_ASSERT(cond, ...) ::ddm::detail::assert_impl(__FILE__, __LINE__, (cond), __VA_ARGS__)
 
-// DDM_CHECK is for errors the caller can make, it throws an exception instead
+/** Checks for an error that the caller can make. Throws a Dune::InvalidStateException with the message, formatted with
+ *  std::format(), if `cond` is false.
+ */
 #define DDM_CHECK(cond, ...) ::ddm::detail::check_impl(__FILE__, __LINE__, (cond), __VA_ARGS__)
