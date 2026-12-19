@@ -70,7 +70,8 @@ namespace ddm {
  *  @config `type = lanczos`, in addition to the keys of all eigensolvers (see Eigensolver)
  *  - `blocksize`:      number of columns s of a block (default 4)
  *  - `keep`:           fraction of the unconverged Ritz vectors that are kept at a restart (default 0.5)
- *  - `solver`, `prec`: config of the solver for A - sigma B, see create_subproblem_solver() (default: exact solve)
+ *  - `solver`, `prec`: config of the solver for A - sigma B, see create_subproblem_solver() (default: exact solve,
+ *                      with CHOLMOD if A and B are declared Hermitian, see Eigensolver::make_shift_invert())
  *  - `ncv`, `nev_max`: ncv is raised to nev + blocksize if it is smaller, so that a restart leaves room for at least
  *                      one more block. With a threshold, nev_max is lowered to the size of the problem minus twice the
  *                      block size if it is larger.

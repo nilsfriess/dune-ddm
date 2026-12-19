@@ -216,6 +216,7 @@ int main(int argc, char** argv)
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 3 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.prec.type cholmod -prec.coarse_space.eigensolver.prec.ordering amd -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.blocksize 1 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.threshold 0.3 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -debug_rank 1 -prec.coarse.save_vectors 3 -grid.cells "32 32"
