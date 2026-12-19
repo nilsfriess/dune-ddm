@@ -15,7 +15,7 @@ endif()
 
 set(DOXYFILE ${PROJECT_SOURCE_DIR}/doc/Doxyfile)
 
-# make docs -- build the HTML documentation into doc/html
+# docs -- build the HTML documentation into doc/html
 add_custom_target(docs
   COMMAND Doxygen::doxygen ${DOXYFILE}
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
@@ -27,7 +27,7 @@ add_custom_command(TARGET docs POST_BUILD
     "Documentation written to ${PROJECT_SOURCE_DIR}/doc/html/index.html"
   VERBATIM)
 
-# make docs-coverage -- report what is still undocumented.
+# docs-coverage -- report what is still undocumented.
 #
 # WARN_IF_UNDOCUMENTED has no effect while EXTRACT_ALL is on, so the same
 # Doxyfile is replayed with EXTRACT_ALL disabled and the HTML/graph output
@@ -44,5 +44,5 @@ add_custom_target(docs-coverage
      } | $<TARGET_FILE:Doxygen::doxygen> -"
   COMMAND ${CMAKE_COMMAND} -E cat ${PROJECT_SOURCE_DIR}/doc/undocumented.log
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-  COMMENT "Listing undocumented entities in dune/ddm"
+  COMMENT "Listing undocumented entities in include/ddm"
   VERBATIM)

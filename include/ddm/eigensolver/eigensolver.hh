@@ -16,28 +16,35 @@
 namespace ddm {
 /** Solver for the generalised eigenproblem A x = lambda B x, computing the eigenpairs with the smallest eigenvalues.
  *
- *  Config:
- *  - type:      spectra (default) | lanczos, see SpectraEigensolver and LanczosEigensolver
- *  - nev:       number of eigenpairs to compute (default 16), the minimum number if threshold is set
- *  - ncv:       number of Lanczos vectors (default 2 * nev), the initial number if threshold is set
- *  - maxit:     maximum number of iterations (default 1000)
- *  - tolerance: convergence tolerance (default 1e-5)
- *  - shift:     shift sigma of the shift-and-invert operator (A - sigma B)^{-1} (default -1e-3). Negative, so that for
- *               positive semi-definite A and B without a common kernel A - sigma B is positive definite and all
- *               eigenvalues lie above the shift
- *  - threshold: if set, the number of eigenpairs is not fixed: all eigenpairs with eigenvalues below the threshold tau
- *               are computed, but at least nev and at most nev_max. More precisely, these are the eigenvalues with
- *               |lambda - sigma| < |tau - sigma|, the same if the shift lies below the spectrum. Must lie above the
- *               shift. Only supported by the lanczos eigensolver, which adds Lanczos vectors as needed, so a ncv above
- *               the expected number of eigenpairs saves reallocations
- *  - nev_max:   the maximum number of eigenpairs with a threshold (default 4 * ncv)
- *  - print_eigenvalues: print the computed eigenvalues on every rank, at every log level except off (default false)
+ *  @config all eigensolvers, e.g. the subtree `coarse_space.eigensolver` of TwoLevelSchwarzPrec
+ *  - `type`:              spectra (default) | lanczos, see SpectraEigensolver and LanczosEigensolver
+ *  - `nev`:               number of eigenpairs to compute (default 16), the minimum number if threshold is set
+ *  - `ncv`:               number of Lanczos vectors (default 2 * nev), the initial number if threshold is set
+ *  - `maxit`:             maximum number of iterations (default 1000)
+ *  - `tolerance`:         convergence tolerance (default 1e-5)
+ *  - `shift`:             shift sigma of the shift-and-invert operator (A - sigma B)^{-1} (default -1e-3). Negative, so
+ *                         that for positive semi-definite A and B without a common kernel A - sigma B is positive
+ *                         definite and all eigenvalues lie above the shift
+ *  - `threshold`:         if set, the number of eigenpairs is not fixed: all eigenpairs with eigenvalues below the
+ *                         threshold tau are computed, but at least nev and at most nev_max. More precisely, these are
+ *                         the eigenvalues with |lambda - sigma| < |tau - sigma|, the same if the shift lies below the
+ *                         spectrum. Must lie above the shift. Only supported by the lanczos eigensolver, which adds
+ *                         Lanczos vectors as needed, so a ncv above the expected number of eigenpairs saves
+ *                         reallocations
+ *  - `nev_max`:           the maximum number of eigenpairs with a threshold (default 4 * ncv)
+ *  - `print_eigenvalues`: print the computed eigenvalues on every rank, at every log level except off (default false)
+ *
+ *  An eigensolver is created with create_eigensolver(). To add one, derive from this class, implement do_solve(),
+ *  values() and vectors(), and register a factory with register_eigensolver().
+ *
+ *  @ingroup eigensolvers
  */
 template <class T>
 class Eigensolver {
 public:
-  static constexpr int default_nev = 16;
+  static constexpr int default_nev = 16; ///< the default of `nev`
 
+  /// Reads the config values of all eigensolvers, see the class description. `A` and `B` must have the same size.
   Eigensolver(const Dune::ParameterTree& config, std::shared_ptr<const LocalMat<T>> A, std::shared_ptr<const LocalMat<T>> B)
       : A_(std::move(A))
       , B_(std::move(B))
@@ -62,89 +69,114 @@ public:
 
   virtual ~Eigensolver() = default;
 
-  // Restricts the iteration to the range of P, which must be a projection (P P = P). P is applied after every
-  // shift-invert solve and to the starting vector. If its transpose P_transposed is given as well, it is applied
-  // before every shift-invert solve, so that the operator becomes P (A - sigma B)^{-1} P^T B, which is self-adjoint in
-  // the B inner product for every shift. Y = P X is applied to all columns of X at once, X and Y are distinct.
+  /// A projection `Y = P X`, applied to all columns of `X` at once. `X` and `Y` are distinct.
   using Projection = std::function<void(const MultiVec<T>& X, MultiVec<T>& Y)>;
+
+  /** Restricts the iteration to the range of `P`, which must be a projection (`P P = P`).
+   *
+   *  `P` is applied after every shift-invert solve and to the starting vector. If its transpose `P_transposed` is given
+   *  as well, it is applied before every shift-invert solve, so that the operator becomes `P (A - sigma B)^{-1} P^T B`,
+   *  which is self-adjoint in the B inner product for every shift.
+   */
   void set_projection(Projection P, Projection P_transposed = {})
   {
     projection_ = std::move(P);
     projection_transposed_ = std::move(P_transposed);
   }
 
-  // Replaces (A - sigma B)^{-1} in the shift-invert operator: make(sigma) is called once with the shift before the
-  // iteration and returns the function that is applied instead. A is then only used for its size. The replacement S
-  // must be self-adjoint, so that the operator P S P^T B stays self-adjoint in the B inner product. X = S B is applied
-  // to all columns of B at once, B and X are distinct.
+  /// The application `X = S B` of `S = (A - sigma B)^{-1}`, or of its replacement, to all columns of `B` at once. `B`
+  /// and `X` are distinct.
   using ShiftInvert = std::function<void(const MultiVec<T>& B, MultiVec<T>& X)>;
+  /// Makes the ShiftInvert for the shift `sigma`, see set_shift_invert()
   using ShiftInvertFactory = std::function<ShiftInvert(typename Vec<T>::real_type sigma)>;
+
+  /** Replaces `(A - sigma B)^{-1}` in the shift-invert operator.
+   *
+   *  `make(sigma)` is called once with the shift before the iteration and returns the function that is applied
+   *  instead. `A` is then only used for its size. The replacement `S` must be self-adjoint, so that the operator
+   *  `P S P^T B` stays self-adjoint in the B inner product.
+   */
   void set_shift_invert(ShiftInvertFactory make)
   {
     shift_invert_ = std::move(make);
   }
 
-  // Computes the eigenpairs, see values() and vectors()
+  /// Computes the eigenpairs, see values() and vectors(). Prints the eigenvalues if `print_eigenvalues` is set.
   void solve()
   {
     do_solve();
     if (print_eigenvalues_) logger::print_all("Eigenvalues: {}", logger::join(values()));
   }
 
+  /// The eigenvalues computed by solve(), in increasing order
   virtual const std::vector<T>& values() const = 0;
+  /// The eigenvectors computed by solve(), one column per entry of values()
   virtual std::shared_ptr<MultiVec<T>> vectors() const = 0;
 
+  /// The matrix A of the eigenproblem
   const std::shared_ptr<const LocalMat<T>>& A() const
   {
     return A_;
   }
+  /// The matrix B of the eigenproblem
   const std::shared_ptr<const LocalMat<T>>& B() const
   {
     return B_;
   }
+  /// The config value `nev`
   int nev() const
   {
     return nev_;
   }
+  /// The config value `ncv`
   int ncv() const
   {
     return ncv_;
   }
+  /// The config value `nev_max`
   int nev_max() const
   {
     return nev_max_;
   }
+  /// The config value `maxit`
   int maxit() const
   {
     return maxit_;
   }
+  /// The config value `tolerance`
   typename Vec<T>::real_type tolerance() const
   {
     return tolerance_;
   }
+  /// The config value `shift`, the shift sigma of the shift-invert operator
   typename Vec<T>::real_type shift() const
   {
     return shift_;
   }
+  /// The config value `threshold`, empty if it is not set
   std::optional<typename Vec<T>::real_type> threshold() const
   {
     return threshold_;
-  } // empty if not set
+  }
 
 protected:
+  /// The projection `P` set with set_projection(), empty if none was set
   const Projection& projection() const
   {
     return projection_;
-  } // empty if not set
+  }
+  /// The transposed projection `P^T` set with set_projection(), empty if none was set
   const Projection& projection_transposed() const
   {
     return projection_transposed_;
-  } // empty if not set
+  }
 
-  // Sets up S = (A - sigma B)^{-1}, or its replacement if one was set with set_shift_invert(), and returns it. The solver
-  // for A - sigma B is created with create_subproblem_solver() from the subtrees "solver" and "prec" of config. Called
-  // once per solve(), S lives as long as the returned function. Timed as the event "Eigensolver"/"factorize" (which
-  // lies inside "Eigensolver"/"solve").
+  /** Sets up `S = (A - sigma B)^{-1}`, or its replacement if one was set with set_shift_invert(), and returns it.
+   *
+   *  The solver for `A - sigma B` is created with create_subproblem_solver() from the subtrees `solver` and `prec` of
+   *  `config`. The implementations call it once per solve(), and `S` lives as long as the returned function. Timed as
+   *  the event "Eigensolver"/"factorize", which lies inside "Eigensolver"/"solve".
+   */
   ShiftInvert make_shift_invert(const Dune::ParameterTree& config, typename Vec<T>::real_type sigma) const
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Eigensolver", "factorize")};
@@ -158,6 +190,7 @@ protected:
   }
 
 private:
+  /// Implements solve(): computes the eigenpairs that values() and vectors() return
   virtual void do_solve() = 0;
 
   std::shared_ptr<const LocalMat<T>> A_;
@@ -177,15 +210,25 @@ private:
   ShiftInvertFactory shift_invert_;
 };
 
+/// The Registry of the eigensolver types. A factory receives the config and the matrices A and B.
+/// @ingroup extending
 template <class T>
 using EigensolverRegistry = Registry<std::shared_ptr<Eigensolver<T>>, std::shared_ptr<const LocalMat<T>>, std::shared_ptr<const LocalMat<T>>>;
 
+/// Registers an eigensolver type
+/// @ingroup extending
 template <class T>
 void register_eigensolver(std::string name, typename EigensolverRegistry<T>::Factory factory)
 {
   EigensolverRegistry<T>::instance().add(std::move(name), std::move(factory));
 }
 
+/** Creates the eigensolver of type `config["type"]` for `A x = lambda B x`.
+ *
+ *  The type defaults to `spectra`. `A` and `B` must have the same backend. See Eigensolver for the config.
+ *
+ *  @ingroup eigensolvers
+ */
 template <class T>
 std::shared_ptr<Eigensolver<T>> create_eigensolver(const Dune::ParameterTree& config, std::shared_ptr<const LocalMat<T>> A, std::shared_ptr<const LocalMat<T>> B)
 {

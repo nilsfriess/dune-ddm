@@ -285,17 +285,24 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
  *  The coarse matrix is gathered on rank 0 and the coarse problem is solved there with a sequential solver. Not
  *  registered: the coarse space has to be built by someone else (e.g. a two-level preconditioner).
  *
- *  Config:
- *  - mat:    config of the coarse matrix (see create_local_mat_like(), default: the type of A's local matrix)
- *  - solver: config of the solver for the coarse problem (see create_subproblem_solver(), default: exact solve)
- *  - prec:   config of the preconditioner of that solver (see create_subproblem_solver())
+ *  @config the subtree `coarse` of TwoLevelSchwarzPrec
+ *  - `mat`:          config of the coarse matrix (see create_local_mat_like(), default: the type of A's local matrix)
+ *  - `solver`:       config of the solver for the coarse problem (see create_subproblem_solver(), default: exact solve)
+ *  - `prec`:         config of the preconditioner of that solver (see create_subproblem_solver())
+ *  - `save_vectors`: number of basis vectors of the debug rank that are passed to the debug vector sink (see
+ *                    debug::VecSink, default -1: none)
+ *
+ *  @ingroup precs
  */
 template <class T>
 class CoarseCorrection final : public Prec<T> {
 public:
-  // A_blocks[b] is the restriction of A to the indices of block b of the coarse space (with a single block, to the
-  // whole overlapping index set), e.g. the matrices of the local subdomains. They are only used in the constructor.
-  // Collective
+  /** Builds the coarse matrix of the coarse space `cs`, gathers it on rank 0 and sets up the coarse solver there.
+   *  Collective.
+   *
+   *  `A_blocks[b]` is the restriction of `A` to the indices of block `b` of the coarse space (with a single block, to
+   *  the whole overlapping index set), e.g. the matrix of a local subdomain. They are only used in the constructor.
+   */
   CoarseCorrection(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::span<const std::shared_ptr<const Mat<T>>> A_blocks, std::shared_ptr<const CoarseSpace<T>> cs)
       : Prec<T>(std::move(A))
       , cs_(std::move(cs))
@@ -360,7 +367,7 @@ public:
   Dune::SolverCategory::Category category() const override { return this->mat()->category(); }
 
 private:
-  // Collective
+  /// Implements apply() for one vector. Collective.
   void do_apply(Vec<T>& z, const Vec<T>& r) override
   {
     Logger::ScopedLog sl{apply_event_};
@@ -417,7 +424,8 @@ private:
     z.copy_n_from(*x_, cs_->overlap->n_original);
   }
 
-  // The coarse space would have to be rebuilt too, so the owner of the coarse space creates a new coarse correction
+  /// Not supported, aborts: the coarse space would have to be rebuilt too, so the owner of the coarse space creates a
+  /// new coarse correction instead.
   void do_update() override { TODO("CoarseCorrection::do_update"); }
 
   void do_info() const override

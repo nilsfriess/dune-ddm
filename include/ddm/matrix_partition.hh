@@ -10,6 +10,8 @@
 namespace ddm {
 /** Partitions the graph of the rows and columns 0, ..., n - 1 of the sequential matrix A into `parts` connected parts
  *  with METIS. Returns the part (0, ..., parts - 1) of each of these rows. Only the pattern of A is used.
+ *
+ *  @ingroup subdomains
  */
 template <class T>
 std::vector<int> partition_matrix_graph(const LocalMat<T>& A, Index n, int parts)

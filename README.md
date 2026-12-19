@@ -75,3 +75,14 @@ Lanczos counts operator applications by column.
 RSS snapshots show current resident memory on Linux and the process peak so far.
 In `ex2`, `ex6` and `ex9`, `Run/true relative residual` measures the unpreconditioned residual
 after the timed solve (absolute for a zero right-hand side). Leave diagnostics off for timing runs.
+
+## Documentation
+
+To build the API documentation with Doxygen (and Graphviz for the class diagrams) from the source directory, use
+
+```sh
+cmake --build build --target docs
+```
+
+and open `doc/html/index.html`. Doxygen's warnings are printed to the terminal.
+`cmake --build build --target docs-coverage` lists the classes and functions that have no documentation comment yet.

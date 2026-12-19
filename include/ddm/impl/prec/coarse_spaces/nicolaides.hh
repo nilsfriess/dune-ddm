@@ -24,6 +24,8 @@ namespace ddm {
  *  of unity D_j = fine.pous[j]. They are block j of the coarse space (see CoarseSpace).
  *
  *  Collective.
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 std::shared_ptr<CoarseSpace<T>> nicolaides_coarse_space(const FineLevel<T>& fine, const Mat<T>& A)

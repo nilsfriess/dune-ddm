@@ -17,21 +17,24 @@ namespace ddm {
  *  the entries of its vectors on its local subdomain, they are zero everywhere else. The basis of the rank is all
  *  blocks side by side: first the vectors of block 0, then those of block 1, and so on. Every block has at least one
  *  vector. With one subdomain per rank, there is a single block that covers the whole overlapping index set.
+ *
+ *  @ingroup coarse_spaces
  */
 template <class T>
 struct CoarseSpace {
+  /// The basis vectors of one local subdomain
   struct Block {
     std::vector<Index> indices;           ///< the indices of the overlapping index set the rows of `vectors` belong to, ascending; empty if the block covers all of them
     std::shared_ptr<MultiVec<T>> vectors; ///< one column per basis vector
 
-    // True if the block covers the whole overlapping index set
+    /// Whether the block covers the whole overlapping index set
     bool covers_all() const
     {
       return indices.empty();
     }
   };
 
-  // A single block that covers the whole overlapping index set
+  /// A coarse space with a single block that covers the whole overlapping index set
   CoarseSpace(std::shared_ptr<const Overlap> ovlp, std::shared_ptr<MultiVec<T>> basis)
       : overlap(std::move(ovlp))
   {
@@ -39,6 +42,7 @@ struct CoarseSpace {
     check();
   }
 
+  /// A coarse space with the given blocks, one per local subdomain
   CoarseSpace(std::shared_ptr<const Overlap> ovlp, std::vector<Block> blocks_)
       : overlap(std::move(ovlp))
       , blocks(std::move(blocks_))
@@ -46,7 +50,7 @@ struct CoarseSpace {
     check();
   }
 
-  // The number of basis vectors of the rank
+  /// The number of basis vectors of the rank
   Index size() const
   {
     Index n = 0;
@@ -55,7 +59,7 @@ struct CoarseSpace {
   }
 
   std::shared_ptr<const Overlap> overlap; ///< the overlapping index set the basis is defined on
-  std::vector<Block> blocks;
+  std::vector<Block> blocks;              ///< the blocks, see the class description
 
 private:
   void check() const

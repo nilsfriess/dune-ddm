@@ -1,0 +1,139 @@
+// The pages are written inside namespace ddm, so that doxygen links the names of the library without
+// the ddm:: prefix.
+namespace ddm {
+/** @mainpage dune-ddm
+
+dune-ddm implements domain decomposition preconditioners with spectral coarse spaces, for robust preconditioning of
+the linear systems that arise from finite element discretisations of multiscale PDEs. It is built on
+[DUNE](https://www.dune-project.org/) and runs in parallel with MPI.
+
+# Quick start
+
+You need CMake 3.25 or newer, a C++20 compiler, MPI, BLAS and LAPACK. Clone the repository with its submodules and
+build the first example. The first CMake run also builds the bundled dependencies (METIS, SuiteSparse, ...).
+
+```sh
+git clone --recurse-submodules --shallow-submodules <repo-url> dune-ddm
+cd dune-ddm
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target ex0 -j 4
+```
+
+The example `ex0` solves a diffusion problem on the unit square whose coefficient is 10⁶ in eight thin channels and 1
+everywhere else. Solve it on 4 MPI ranks with GMRES and the two-level Schwarz preconditioner with the GenEO coarse
+space:
+
+```sh
+mpirun -np 4 build/examples/ex0 -config examples/ini/methods/geneo.ini -solver.verbosity 2
+```
+
+GMRES prints the norm of the preconditioned residual in every iteration (a table of timings follows):
+
+```
+=== Dune::RestartedGMResSolver
+ Iter          Defect            Rate
+    0          1.80047
+    1        0.0177927       0.00988227
+    2       0.00285431          0.16042
+    3      0.000548644         0.192216
+    4      0.000178699         0.325711
+    5      3.86184e-05         0.216109
+    6      8.18358e-06         0.211909
+    7      1.90681e-06         0.233004
+    8      6.29065e-07         0.329904
+    9      1.49449e-07         0.237572
+   10      4.87036e-08         0.325889
+   11      2.25369e-08         0.462735
+   12      7.19422e-09          0.31922
+=== rate=0.199587, T=0.00130969, TIT=0.000109141, IT=12
+```
+
+Now use the MS-GFEM coarse space instead, with the same number of eigenvectors per subdomain (16):
+
+```sh
+mpirun -np 4 build/examples/ex0 -config examples/ini/methods/msgfem.ini -solver.verbosity 2
+```
+
+```
+=== Dune::RestartedGMResSolver
+ Iter          Defect            Rate
+    0          1.79752
+    1       0.00171615      0.000954737
+    2      5.97378e-05        0.0348091
+    3      4.01637e-06        0.0672334
+    4      2.18086e-07        0.0542991
+    5       1.2402e-08        0.0568674
+=== rate=0.0233219, T=0.000625132, TIT=0.000125026, IT=5
+```
+
+GMRES needs 5 iterations instead of 12. Options on the command line override the INI file. With 8 eigenvectors
+(`-prec.coarse_space.eigensolver.nev 8`), GenEO needs 15 iterations and MS-GFEM 10; with 32, GenEO still needs 11 and
+MS-GFEM only 4.
+
+# Where to go next
+
+- @subpage configuration "Configuration": how the config is organised, and which `type` selects which class.
+- @ref config "Configuration reference": the keys of every class.
+- @subpage md_README "Building and running": the other examples, their options, and the tests.
+- [Topics](topics.html): the classes and functions, grouped by what they do.
+
+# How the pieces fit together
+
+A program sets up four things. `examples/ex0.cc` shows all of them, with PDELab doing the finite element assembly
+(see `examples/assembly.hh`).
+
+1. **The parallel layout.** Every rank numbers the dofs of its part of the mesh locally, so a dof on the boundary
+   between two ranks exists on both. For every local dof, a CommunicationNodes gives the rank that owns it and its
+   global id, and a Communication built from them exchanges the values of the shared dofs.
+2. **The matrix.** A Pattern holds the sparsity pattern in local numbering. create_mat() makes a Mat from it, and
+   Mat::add_values() adds the element matrices. The global matrix is the sum of the local ones (see Mat).
+3. **The preconditioner and the solver.** create_prec() and create_solver() make them from a config. The `type` key of
+   each config subtree selects the implementation.
+4. **The solve.** Solver::solve() solves `A x = b` for vectors that are consistent, i.e. every rank holding a dof has
+   the same value for it.
+
+```cpp
+// nodes[i] = {owner rank, global id} of the local dof i
+std::vector<ddm::CommunicationNodes> nodes(n);
+auto comm = std::make_shared<ddm::Communication>(MPI_COMM_WORLD, nodes);
+
+ddm::Pattern pattern(n, n);
+// pattern.add(i, j) for every pair of local dofs i, j that are coupled
+pattern.finalize();
+
+auto A = ddm::create_mat<double>(config.sub("mat"), pattern, comm);
+// A->add_values(dofs, dofs, element_matrix) for every element
+A->assemble();
+A->zero_rows(dirichlet_dofs);
+
+auto P = ddm::create_prec<double>(config.sub("prec"), A);
+auto solver = ddm::create_solver<double>(config.sub("solver"), A, P);
+auto [x, b] = A->create_vectors();
+// fill b
+solver->solve(b, x);
+```
+
+Here `config` is a `Dune::ParameterTree`, for example this one for the two-level Schwarz preconditioner with the
+GenEO coarse space:
+
+```ini
+[mat]
+record_values = true # GenEO needs the element matrices
+
+[prec]
+type = tlschwarz
+coarse_space_type = geneo
+
+[solver]
+type = gmres
+reduction = 1e-8
+```
+
+# Adding an implementation
+
+Each family of types (local matrices, vectors, preconditioners, solvers, eigensolvers) has a Registry that maps the
+`type` names to factories, and initialize() registers the built-in types. To add one, derive from the base class
+(e.g. Prec), implement its private virtual `do_*()` functions, and register a factory (e.g. with register_prec()).
+See the topic @ref extending.
+*/
+} // namespace ddm
