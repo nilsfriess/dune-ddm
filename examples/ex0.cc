@@ -8,7 +8,8 @@
 //   4. Calculate the solution x0 - d. Then write it to a VTK file.
 //
 // kappa is 1e6 in 8 thin channels and 1 in all other parts of the domain. The channels go across the boundaries
-// between the subdomains. For this type of problem, the coarse space of the preconditioner is important.
+// between the subdomains. For this type of problem, the coarse space of the preconditioner is important. The option
+// -problem.coefficient selects anisotropic coefficients instead, see Parameters.
 //
 // Set the preconditioner and the solver with options on the command line. This command uses the two-level Schwarz
 // preconditioner with the GenEO coarse space:
@@ -27,6 +28,7 @@
 
 #include <array>
 #include <cmath>
+#include <ddm/check.hh>
 #include <ddm/debug/vec_sink.hh>
 #include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
@@ -44,6 +46,7 @@
 #include <dune/pdelab.hh>
 #pragma GCC diagnostic pop
 #include <memory>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -58,33 +61,84 @@ constexpr int dim = EX0_DIM;
 using Grid = Dune::UGGrid<dim>;
 
 // Parameters for the diffusion equation with variable coefficient; Homogeneous Dirichlet conditions everywhere,
-// source term f = 1 everywhere. The coefficient has n horizontal strips of height 1/n (option -problem.channels,
-// default 8). Each strip has one channel in the middle. A channel is 1/(4n) high and goes from x = 1/8 to x = 7/8.
-// kappa is kappa_max in the channels and 1 in all other parts of the domain.
+// source term f = 1 everywhere. The coefficient is one of (option -problem.coefficient):
+// - channels (default): n horizontal strips of height 1/n (option -problem.channels, default 8). Each strip has one
+//   channel in the middle. A channel is 1/(4n) high and goes from x = 1/8 to x = 7/8 (in 3D, also from z = 3/8 to
+//   z = 5/8). kappa is kappa_max (option -problem.kappa_max, default 1e6) in the channels and 1 in all other parts of the
+//   domain.
+// - anisotropic: kappa = epsilon I + (1 - epsilon) d d^T with the constant direction d = (cos theta, sin theta, 0), the
+//   angle theta in degrees from the option -problem.angle (default 30) and epsilon from -problem.epsilon (default 1e-4).
+//   The diffusion is 1 along d and epsilon across it. In 2D, kappa = R(theta) diag(1, epsilon) R(theta)^T.
+// - circular: the same with d the tangent of the circles around the centre of the domain (in 3D, around the axis through
+//   the centre in z): d = (-(y - 1/2), x - 1/2, 0) / r with r the distance from the centre. The diffusion is 1 along the
+//   circles and epsilon across them. Inside the inscribed circle, heat can only leave through the weak direction.
+// PDELab evaluates the coefficient at the element centres, so it is constant on every element.
 template <class GV, class RF>
 class Parameters : public Dune::PDELab::ConvectionDiffusionModelProblem<GV, RF> {
 public:
+  using Traits = typename Dune::PDELab::ConvectionDiffusionModelProblem<GV, RF>::Traits;
+
+  explicit Parameters(const Dune::ParameterTree& config)
+      : coefficient_(config.get("problem.coefficient", std::string("channels")))
+      , kappa_max_(config.get("problem.kappa_max", 1e6))
+      , channels_(config.get("problem.channels", 8))
+      , epsilon_(config.get("problem.epsilon", 1e-4))
+      , angle_(config.get("problem.angle", 30.) * std::numbers::pi / 180)
+  {
+    DDM_CHECK(coefficient_ == "channels" || coefficient_ == "anisotropic" || coefficient_ == "circular", "ex0: unknown problem.coefficient '{}', expected channels, anisotropic or circular",
+              coefficient_);
+  }
+
+  /// Whether the coefficient is a tensor (anisotropic or circular)
+  bool anisotropic() const
+  {
+    return coefficient_ != "channels";
+  }
+
+  /// The coefficient of the channels at `x` (1 for the anisotropic coefficients)
   double kappa(const Dune::FieldVector<double, dim>& x) const
   {
+    if (anisotropic()) return 1;
     const double y = channels_ * x[1] - std::floor(channels_ * x[1]); // The position in the strip, from 0 to 1
     bool in_channel = 1. / 8 < x[0] && x[0] < 7. / 8 && 3. / 8 < y && y < 5. / 8;
     if constexpr (dim == 3) in_channel = in_channel && 3. / 8 < x[2] && x[2] < 5. / 8;
     return in_channel ? kappa_max_ : 1;
   }
 
-  using Traits = typename Dune::PDELab::ConvectionDiffusionModelProblem<GV, RF>::Traits;
-
-  Parameters(double kappa_max, int channels)
-      : kappa_max_(kappa_max)
-      , channels_(channels)
+  /// The direction d of the anisotropic coefficients at `x`, a unit vector (zero for the channels and at the centre of
+  /// the circles)
+  Dune::FieldVector<double, dim> direction(const Dune::FieldVector<double, dim>& x) const
   {
+    Dune::FieldVector<double, dim> d(0.);
+    if (coefficient_ == "anisotropic") {
+      d[0] = std::cos(angle_);
+      d[1] = std::sin(angle_);
+    }
+    else if (coefficient_ == "circular") {
+      const double dx = x[0] - 0.5;
+      const double dy = x[1] - 0.5;
+      const double r = std::hypot(dx, dy);
+      if (r > 0) {
+        d[0] = -dy / r;
+        d[1] = dx / r;
+      }
+    }
+    return d;
   }
 
   typename Traits::PermTensorType A(const typename Traits::ElementType& e, const typename Traits::DomainType& x) const
   {
     typename Traits::PermTensorType K(0.0);
-    const auto k = kappa(e.geometry().global(x));
-    for (std::size_t i = 0; i < Traits::dimDomain; ++i) K[i][i] = k;
+    const auto global = e.geometry().global(x);
+    if (anisotropic()) {
+      const auto d = direction(global);
+      for (std::size_t i = 0; i < Traits::dimDomain; ++i)
+        for (std::size_t j = 0; j < Traits::dimDomain; ++j) K[i][j] = (i == j ? epsilon_ : 0) + (1 - epsilon_) * d[i] * d[j];
+    }
+    else {
+      const auto k = kappa(global);
+      for (std::size_t i = 0; i < Traits::dimDomain; ++i) K[i][i] = k;
+    }
     return K;
   }
 
@@ -99,8 +153,11 @@ public:
   }
 
 private:
+  std::string coefficient_;
   double kappa_max_;
   int channels_;
+  double epsilon_;
+  double angle_; // in radians
 };
 
 void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
@@ -141,7 +198,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   // The grid operator connects the function space, the constraints and the local operator. The functions in assembly.hh
   // use the grid operator only for its loop over the elements and faces.
   using Params = Parameters<ES, RF>;
-  Params params(config.get("problem.kappa_max", 1e6), config.get("problem.channels", 8));
+  Params params(config);
   using LOP = Dune::PDELab::ConvectionDiffusionFEM<Params, FEM>;
   LOP lop(params);
 
@@ -185,16 +242,27 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   auto d = A->create_domain_vector();
   solver->solve(r, d);
 
-  // Step 4: Copy d into a PDELab vector. Then calculate the solution x = x0 - d. Write the solution, kappa and the rank
-  // of each element to a VTK file. With one rank, the file is ex0.vtu. With 4 ranks, the file is s0004-ex0.pvtu.
+  // Step 4: Copy d into a PDELab vector. Then calculate the solution x = x0 - d. Write the solution, kappa (for the
+  // anisotropic coefficients their direction instead) and the rank of each element to a VTK file. With one rank, the
+  // file is ex0.vtu. With 4 ranks, the file is s0004-ex0.pvtu.
   X d_pdelab(gfs, 0.0);
   ddm::examples::copy(d, d_pdelab);
   X x = x0;
   x -= d_pdelab;
   Dune::PDELab::addSolutionToVTKWriter(writer, gfs, x);
-  std::vector<double> kappas(gv.size(0));
-  for (const auto& e : elements(gv)) kappas[gv.indexSet().index(e)] = params.kappa(e.geometry().center());
-  writer.addCellData(kappas, "kappa");
+  if (params.anisotropic()) {
+    std::vector<double> directions(dim * gv.size(0));
+    for (const auto& e : elements(gv)) {
+      const auto direction = params.direction(e.geometry().center());
+      for (int i = 0; i < dim; ++i) directions[dim * gv.indexSet().index(e) + i] = direction[i];
+    }
+    writer.addCellData(directions, "direction", dim);
+  }
+  else {
+    std::vector<double> kappas(gv.size(0));
+    for (const auto& e : elements(gv)) kappas[gv.indexSet().index(e)] = params.kappa(e.geometry().center());
+    writer.addCellData(kappas, "kappa");
+  }
   std::vector<int> ranks(gv.size(0), gv.comm().rank());
   writer.addCellData(ranks, "Rank");
   if (config.get("vtk", true)) writer.write("ex0");
@@ -216,6 +284,8 @@ int main(int argc, char** argv)
 // RUN: -config examples/ini/methods/nicolaides.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "16 16" -grid.refine 1
+// RUN: -config examples/ini/methods/geneo.ini -problem.coefficient anisotropic -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -problem.coefficient circular -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 3 -grid.cells "32 32"
