@@ -350,9 +350,11 @@ std::vector<Index> constrained_dofs(const C& cc)
  *  unless config["mat.record_values"] says otherwise.
  *
  *  All dofs constrained in go are treated as Dirichlet dofs: their rows are replaced by unit rows (see
- *  Mat::zero_rows()), the recorded matrices are not changed. Every rank holding a constrained dof must have it in the
- *  constraints. The Jacobian then belongs to the correction form of PDELab: with the residual r of
- *  assemble_residual() and A d = r, the solution is x - d, and d is zero at the Dirichlet dofs.
+ *  Mat::zero_rows()), and with config["mat.symmetric_dirichlet"] = true also their columns by unit columns (see
+ *  Mat::zero_rows_and_cols()), which keeps a symmetric matrix symmetric. The recorded matrices are not changed. Every
+ *  rank holding a constrained dof must have it in the constraints. The Jacobian then belongs to the correction form of
+ *  PDELab: with the residual r of assemble_residual() and A d = r, the solution is x - d, and d is zero at the
+ *  Dirichlet dofs.
  *
  *  Collective.
  */
@@ -383,7 +385,10 @@ std::shared_ptr<ddm::Mat<typename GO::Traits::JacobianField>> assemble_jacobian(
     go.assembler().assemble(engine);
   }
   A->assemble();
-  A->zero_rows(detail::constrained_dofs(go.localAssembler().trialConstraints()));
+  const auto dirichlet = detail::constrained_dofs(go.localAssembler().trialConstraints());
+  const bool symmetric_dirichlet = config.get("mat.symmetric_dirichlet", false);
+  if (symmetric_dirichlet) A->zero_rows_and_cols(dirichlet);
+  else A->zero_rows(dirichlet);
   return A;
 }
 
