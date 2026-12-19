@@ -34,7 +34,8 @@ namespace ddm {
  *
  *  With eliminate_boundary, the subdomain problems have homogeneous Dirichlet conditions on the outermost layer of the
  *  overlapping index set: A_i gets identity rows there (only the rows, so A_i can also be used for harmonic extensions)
- *  and the defect is set to zero there, so the subdomain correction vanishes on that layer.
+ *  and the defect is set to zero there, so the subdomain correction vanishes on that layer. A_i is declared Hermitian
+ *  (see Mat::set_hermitian()) if A is, unless the boundary is eliminated, since that makes it non-Hermitian.
  *
  *  @config `type = schwarz`, or the subtree `fine` of TwoLevelSchwarzPrec
  *  - `variant`:            additive | restricted (default additive)
@@ -266,6 +267,7 @@ private:
         for (Index k = 0; k < std::ssize(sd.layer); ++k)
           if (sd.layer[k] == layers_) boundary.push_back(k);
         A_sub->zero_rows(boundary);
+        A_sub->set_hermitian(false);
 
         // 1 everywhere, 0 on the eliminated layer, to zero the defect there in apply()
         auto& mask = boundary_masks_.emplace_back(A_sub->create_range_vector());

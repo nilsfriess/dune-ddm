@@ -159,7 +159,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   // local matrix. The global matrix A is the sum of the local matrices of all ranks. The vector r is consistent: all
   // ranks that have a dof have the same value for this dof. Refer to assembly.hh for more information.
   auto comm = make_communication(gfs);
-  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm);
+  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm, true); // the diffusion operator is symmetric
   auto r = ddm::examples::assemble_residual(go, x0, *A);
 
   // Make the VTK writer before the preconditioner, because the preconditioner can pass vectors to the debug sink, for

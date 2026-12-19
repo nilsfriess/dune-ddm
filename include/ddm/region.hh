@@ -228,6 +228,7 @@ std::shared_ptr<LocalMat<T>> extract_submatrix(const LocalMat<T>& A, const HostC
   auto S = A.create_like(pattern);
   for_each_entry([&](Index k, Index c, T v) { S->add_values(std::span(&k, 1), std::span(&c, 1), std::span(&v, 1)); });
   S->assemble();
+  S->set_hermitian(A.hermitian()); // a principal submatrix
 
   for (auto i : r.indices()) region_index[i] = -1;
   return S;
@@ -235,8 +236,9 @@ std::shared_ptr<LocalMat<T>> extract_submatrix(const LocalMat<T>& A, const HostC
 } // namespace detail
 
 /** Returns the restriction of A to the region r: the rows and columns of the indices in r, numbered by r. A is a
- *  matrix on the overlapping subdomain r was created for, the result has the same type. The backend of A must support
- *  host_csr(). This copies all entries of A, so for many regions of the same matrix use submatrices().
+ *  matrix on the overlapping subdomain r was created for, the result has the same type, and it is declared Hermitian
+ *  if A is (see LocalMat::set_hermitian()). The backend of A must support host_csr(). This copies all entries of A, so
+ *  for many regions of the same matrix use submatrices().
  *
  *  @ingroup subdomains
  */

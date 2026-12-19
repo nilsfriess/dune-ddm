@@ -207,6 +207,12 @@ public:
   /// The local matrix of this rank
   const LocalMat<T>& local() const { return *local_; }
 
+  /// Declares whether the matrix is Hermitian (symmetric for real `T`), see LocalMat::set_hermitian(). The flag is
+  /// stored in the local matrix. Its restrictions to the overlapping subdomain (see overlapping_matrix()) take it over.
+  void set_hermitian(bool hermitian) { local_->set_hermitian(hermitian); }
+  /// Whether the matrix is declared Hermitian, see set_hermitian()
+  bool hermitian() const { return local_->hermitian(); }
+
   /// Sets vectors that span the (near) kernel of the matrix, e.g. for the Nicolaides coarse space
   void set_near_kernel(std::vector<Vec<T>> near_kernel)
   {

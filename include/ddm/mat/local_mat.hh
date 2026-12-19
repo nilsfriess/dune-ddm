@@ -8,6 +8,7 @@
 #include "ddm/registry.hh"
 #include "ddm/vec/vec.hh"
 
+#include <complex>
 #include <dune/common/parametertree.hh>
 #include <memory>
 #include <span>
@@ -81,6 +82,23 @@ public:
   bool is_assembled() const
   {
     return assembled_;
+  }
+
+  /// Whether the matrix is declared Hermitian (symmetric for real `T`), see set_hermitian()
+  bool hermitian() const
+  {
+    return hermitian_;
+  }
+
+  /** Declares whether the matrix is Hermitian (symmetric for real `T`), like PETSc's `MAT_HERMITIAN` and
+   *  `MAT_SYMMETRIC` (default: false). Nothing checks it: the caller is responsible that it holds, also after later
+   *  changes of the matrix (e.g. zero_rows() makes a Hermitian matrix non-Hermitian). Solvers that read only one
+   *  triangle, like CholmodPrec, require it, and the eigensolvers use it to choose their default solver. clone() keeps
+   *  it, add() sets it if both matrices are Hermitian and `alpha` is real, and submatrix() keeps it.
+   */
+  void set_hermitian(bool hermitian)
+  {
+    hermitian_ = hermitian;
   }
 
   /** Sets all entries in the given rows to zero and the diagonal entries of these rows to `diag`, e.g. to impose
@@ -249,6 +267,7 @@ private:
   Dune::ParameterTree config_;
   Pattern pattern_;
   bool assembled_ = false;
+  bool hermitian_ = false;
 };
 
 /// The Registry of the local matrix types. A factory receives the config and the finalized pattern.
@@ -275,7 +294,7 @@ std::shared_ptr<LocalMat<T>> create_local_mat(const Dune::ParameterTree& config,
 }
 
 /// `A + alpha * B` as a new matrix of the same type as `A`, on the union of both patterns. Both matrices must be
-/// assembled, and their backend must support host_csr().
+/// assembled, and their backend must support host_csr(). It is Hermitian if `A` and `B` are and `alpha` is real.
 /// @ingroup linalg
 template <class T>
 std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T>& B)
@@ -301,6 +320,7 @@ std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T
     C->add_values(row, std::span(b.cols).subspan(b.row_ptr[i], b.row_ptr[i + 1] - b.row_ptr[i]), scaled);
   }
   C->assemble();
+  C->set_hermitian(A.hermitian() && B.hermitian() && std::imag(alpha) == 0);
   return C;
 }
 
