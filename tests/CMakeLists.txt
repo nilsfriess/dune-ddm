@@ -5,6 +5,9 @@
 dune_add_test(SOURCES test_multivec.cc LINK_LIBRARIES duneddm LABELS ddm)
 dune_add_test(SOURCES test_vec.cc LINK_LIBRARIES duneddm LABELS ddm)
 dune_add_test(SOURCES test_eigensolver.cc LINK_LIBRARIES duneddm LABELS ddm)
+if(TARGET PkgConfig::PETSc)
+  dune_add_test(SOURCES test_petsc.cc LINK_LIBRARIES duneddm LABELS ddm)
+endif()
 # dune_add_test() only adds the tests with MPI_RANKS > 1 if HAVE_MPI is set, but dune-common only sets it in its own
 # directory. Allow up to 4 ranks (the default is 2).
 set(HAVE_MPI ${MPI_FOUND})

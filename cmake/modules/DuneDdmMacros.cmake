@@ -54,3 +54,12 @@ if(NOT DEFINED MKL_THREADING)
   set(MKL_THREADING sequential)
 endif()
 find_package(MKL CONFIG QUIET)
+
+# PETSc is optional. It is found with pkg-config, so point CMake to it with
+# PKG_CONFIG_PATH=$PETSC_DIR/$PETSC_ARCH/lib/pkgconfig or
+# -DCMAKE_PREFIX_PATH=$PETSC_DIR/$PETSC_ARCH. Dune::DDM links it publicly, so it
+# is searched for here for the same reason as SuiteSparse.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(PETSc QUIET IMPORTED_TARGET GLOBAL PETSc)
+endif()

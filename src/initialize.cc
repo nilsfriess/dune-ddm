@@ -7,6 +7,9 @@
 #include "ddm/impl/prec/jacobiprec.hh"
 #include "ddm/impl/prec/noneprec.hh"
 #include "ddm/impl/prec/pardiso.hh"
+#ifdef DUNE_DDM_HAVE_PETSC
+#include "ddm/impl/prec/petsc.hh"
+#endif
 #include "ddm/impl/prec/schwarz.hh"
 #include "ddm/impl/prec/strumpack.hh"
 #include "ddm/impl/prec/two_level_schwarz.hh"
@@ -40,6 +43,11 @@ void register_all()
   register_prec<T>("umfpack", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<UMFPACKPrec<T>>(config, std::move(A)); });
 #ifdef DUNE_DDM_HAVE_STRUMPACK
   register_prec<T>("strumpack", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<StrumpackPrec<T>>(config, std::move(A)); });
+#endif
+#ifdef DUNE_DDM_HAVE_PETSC
+  // PETSc is built for one scalar type
+  if constexpr (std::is_same_v<T, PetscScalar>)
+    register_prec<T>("petsc", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PetscPrec<T>>(config, std::move(A)); });
 #endif
 #ifdef DUNE_DDM_HAVE_MKL_PARDISO
   register_prec<T>("pardiso", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PardisoPrec<T>>(config, std::move(A)); });
@@ -86,6 +94,9 @@ void register_events()
 #endif
 #ifdef DUNE_DDM_HAVE_MKL_PARDISO
   for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("PARDISO", event);
+#endif
+#ifdef DUNE_DDM_HAVE_PETSC
+  for (const auto* event : {"setup", "apply"}) logger.registerOrGetEvent("PETSc", event);
 #endif
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("ILU", event);
   for (const auto* event : {"coarse space", "apply"}) logger.registerOrGetEvent("Two-level Schwarz", event);
