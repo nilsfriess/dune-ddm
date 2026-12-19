@@ -31,6 +31,7 @@
 #include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
 #include <ddm/vec/vec.hh>
+#include <dune/common/filledarray.hh>
 #include <dune/common/fvector.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
@@ -49,7 +50,11 @@
 #include <vector>
 
 namespace {
-constexpr int dim = 2;
+// The target ex0_3d builds the same problem on the unit cube (EX0_DIM = 3), with channels of depth 1/4 in z
+#ifndef EX0_DIM
+#define EX0_DIM 2
+#endif
+constexpr int dim = EX0_DIM;
 using Grid = Dune::UGGrid<dim>;
 
 // Parameters for the diffusion equation with variable coefficient; Homogeneous Dirichlet conditions everywhere,
@@ -59,10 +64,11 @@ using Grid = Dune::UGGrid<dim>;
 template <class GV, class RF>
 class Parameters : public Dune::PDELab::ConvectionDiffusionModelProblem<GV, RF> {
 public:
-  double kappa(const Dune::FieldVector<double, 2>& x) const
+  double kappa(const Dune::FieldVector<double, dim>& x) const
   {
     const double y = channels_ * x[1] - std::floor(channels_ * x[1]); // The position in the strip, from 0 to 1
-    const bool in_channel = 1. / 8 < x[0] && x[0] < 7. / 8 && 3. / 8 < y && y < 5. / 8;
+    bool in_channel = 1. / 8 < x[0] && x[0] < 7. / 8 && 3. / 8 < y && y < 5. / 8;
+    if constexpr (dim == 3) in_channel = in_channel && 3. / 8 < x[2] && x[2] < 5. / 8;
     return in_channel ? kappa_max_ : 1;
   }
 
@@ -104,8 +110,8 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   // Step 1: Make a grid of 64 x 64 squares on the unit square. The option -grid.cells changes the number of squares.
   // ParMETIS divides the grid between the MPI ranks. The elements of a rank are the subdomain of that rank. The
   // preconditioner adds the overlap to the subdomains.
-  const auto cells = config.get("grid.cells", std::array<unsigned int, dim>{64, 64});
-  grid = Dune::StructuredGridFactory<Grid>::createCubeGrid({0., 0.}, {1., 1.}, cells);
+  const auto cells = config.get("grid.cells", Dune::filledArray<dim, unsigned int>(64));
+  grid = Dune::StructuredGridFactory<Grid>::createCubeGrid(Dune::FieldVector<double, dim>(0.), Dune::FieldVector<double, dim>(1.), cells);
   const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
@@ -171,6 +177,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   // Step 3: Make the preconditioner and the solver. create_prec() uses the options that start with "prec.", and
   // create_solver() uses the options that start with "solver.". The solver starts with d = 0.
   auto P = ddm::create_prec<RF>(config.sub("prec"), A);
+  if (config.get("prec_info", false)) P->info();
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);
@@ -187,7 +194,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   writer.addCellData(kappas, "kappa");
   std::vector<int> ranks(gv.size(0), gv.comm().rank());
   writer.addCellData(ranks, "Rank");
-  writer.write("ex0");
+  if (config.get("vtk", true)) writer.write("ex0");
 }
 } // namespace
 

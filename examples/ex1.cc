@@ -103,6 +103,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   auto r = ddm::examples::assemble_residual(go, x0, *A);
 
   auto P = ddm::create_prec<RF>(config.sub("prec"), A);
+  if (config.get("prec_info", false)) P->info();
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);
@@ -116,7 +117,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   Dune::PDELab::addSolutionToVTKWriter(writer, gfs, x);
   std::vector<int> ranks(gv.size(0), gv.comm().rank());
   writer.addCellData(ranks, "Rank");
-  writer.write("ex1");
+  if (config.get("vtk", true)) writer.write("ex1");
 }
 } // namespace
 

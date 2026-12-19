@@ -24,6 +24,12 @@ if (${dune-pdelab_FOUND})
    target_link_dune_default_libraries(ex0)
    ddm_example_tests(ex0 ex0.cc)
 
+   # The same problem in 3d, for experiments
+   add_executable(ex0_3d ex0.cc)
+   target_compile_definitions(ex0_3d PRIVATE EX0_DIM=3)
+   target_link_libraries(ex0_3d PUBLIC duneddm)
+   target_link_dune_default_libraries(ex0_3d)
+
    # 3d linear elasticity example
    add_executable(ex1 ex1.cc)
    target_link_libraries(ex1 PUBLIC duneddm)
