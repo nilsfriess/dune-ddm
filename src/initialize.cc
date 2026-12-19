@@ -3,6 +3,7 @@
 #include "ddm/impl/eigensolver/spectra.hh"
 #include "ddm/impl/mat/istlmat.hh"
 #include "ddm/impl/multivec/istlmultivec.hh"
+#include "ddm/impl/prec/cholmod.hh"
 #include "ddm/impl/prec/ilu_istl.hh"
 #include "ddm/impl/prec/jacobiprec.hh"
 #include "ddm/impl/prec/noneprec.hh"
@@ -41,6 +42,7 @@ void register_all()
   register_prec<T>("jacobi", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<JacobiPrec<T>>(config, std::move(A)); });
   register_prec<T>("ilu", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<IstlILUPrec<T>>(config, std::move(A)); });
   register_prec<T>("umfpack", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<UMFPACKPrec<T>>(config, std::move(A)); });
+  register_prec<T>("cholmod", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<CholmodPrec<T>>(config, std::move(A)); });
 #ifdef DUNE_DDM_HAVE_STRUMPACK
   register_prec<T>("strumpack", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<StrumpackPrec<T>>(config, std::move(A)); });
 #endif
@@ -92,6 +94,7 @@ void register_events()
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("Mat", event);
   for (const auto* event : {"solve"}) logger.registerOrGetEvent("GMRES", event);
   for (const auto* event : {"factorize", "solve"}) logger.registerOrGetEvent("UMFPACK", event);
+  for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("CHOLMOD", event);
 #ifdef DUNE_DDM_HAVE_STRUMPACK
   for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("STRUMPACK", event);
 #endif

@@ -207,6 +207,7 @@ int main(int argc, char** argv)
 // RUN: -prec.type schwarz -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ras.ini -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ras.ini -prec.eliminate_boundary false -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ras.ini -prec.eliminate_boundary false -mat.symmetric_dirichlet true -prec.subdomain_prec.type cholmod -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ras.ini -prec.overlap 3 -prec.local_subdomains 3 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/nicolaides.ini -grid.cells "32 32"
 // RUN: -config examples/ini/methods/nicolaides.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
