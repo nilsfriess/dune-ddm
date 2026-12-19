@@ -5,14 +5,14 @@
 dune_add_test(SOURCES test_multivec.cc LINK_LIBRARIES duneddm LABELS ddm)
 dune_add_test(SOURCES test_vec.cc LINK_LIBRARIES duneddm LABELS ddm)
 dune_add_test(SOURCES test_eigensolver.cc LINK_LIBRARIES duneddm LABELS ddm)
-if(TARGET PkgConfig::PETSc)
-  dune_add_test(SOURCES test_petsc.cc LINK_LIBRARIES duneddm LABELS ddm)
-endif()
 # dune_add_test() only adds the tests with MPI_RANKS > 1 if HAVE_MPI is set, but dune-common only sets it in its own
 # directory. Allow up to 4 ranks (the default is 2).
 set(HAVE_MPI ${MPI_FOUND})
 set(DUNE_MAX_TEST_CORES 4)
 dune_add_test(SOURCES test_local_subdomains.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 120)
+if(TARGET PkgConfig::PETSc)
+  dune_add_test(SOURCES test_petsc.cc LINK_LIBRARIES duneddm LABELS ddm MPI_RANKS 1 2 4 TIMEOUT 60)
+endif()
 
 dune_add_test(SOURCES test_example_runner.cc LINK_LIBRARIES duneddm LABELS ddm TIMEOUT 20)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/first.ini" "[grid]\nrefine = 2\n[solver]\nmaxit = 10\nrestart = 30\n")

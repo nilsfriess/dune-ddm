@@ -96,7 +96,7 @@ void register_events()
   for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("PARDISO", event);
 #endif
 #ifdef DUNE_DDM_HAVE_PETSC
-  for (const auto* event : {"setup", "apply"}) logger.registerOrGetEvent("PETSc", event);
+  for (const auto* event : {"setup", "apply", "vectors"}) logger.registerOrGetEvent("PETSc", event);
 #endif
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("ILU", event);
   for (const auto* event : {"coarse space", "apply"}) logger.registerOrGetEvent("Two-level Schwarz", event);
