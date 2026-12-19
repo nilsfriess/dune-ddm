@@ -1,0 +1,50 @@
+# Builds the Doxygen documentation of the develop branch and publishes it on GitHub Pages. The GitLab repository is
+# mirrored to GitHub, so this runs for every push of develop to GitLab.
+#
+# The documentation needs no CMake configure: `doxygen doc/Doxyfile` from the source directory is what the `docs`
+# target runs. Of the submodules it only needs the theme doxygen-awesome-css. Ubuntu 24.04 has Doxygen 1.9.8, the
+# version the documentation is written for (newer versions may lay out the navigation differently).
+name: Docs
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+# The token of the job may deploy to GitHub Pages
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a run that is already deploying is not cancelled
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch the theme
+        run: git submodule update --init --depth 1 doc/doxygen-awesome-css
+
+      - name: Install Doxygen and Graphviz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends doxygen graphviz
+
+      - name: Build the documentation
+        run: doxygen doc/Doxyfile
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: doc/html
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
