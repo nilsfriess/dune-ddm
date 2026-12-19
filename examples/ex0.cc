@@ -302,3 +302,5 @@ int main(int argc, char** argv)
 // RUN: -config examples/ini/methods/msgfem_ring.ini -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_ring.ini -prec.fine.local_subdomains 2 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ring_method.ini -grid.cells "32 32"
+// RUN(petsc): -prec.type petsc -prec.mat_type aij -prec.petsc.pc_type hypre -grid.cells "32 32"
+// RUN(petsc): -prec.type petsc -prec.petsc.pc_type bddc -prec.petsc.pc_bddc_use_deluxe_scaling true -mat.symmetric_dirichlet true -grid.cells "32 32"

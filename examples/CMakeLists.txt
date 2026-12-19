@@ -7,6 +7,9 @@
 # if the program returns 0. It runs in its own directory build/examples/runs/<program>-<line>-np<ranks>, which links to
 # examples/ and data/, so that the arguments can use paths relative to the repository root. ctest reads the RUN lines
 # each time it starts (example_tests.cmake), so a new line needs no re-run of CMake.
+#
+# A line `// RUN(<feature>): <arguments>` needs an optional dependency, e.g. `// RUN(petsc):` PETSc. Without it, its tests
+# are disabled (ctest lists them as not run). The features are those in DDM_EXAMPLE_FEATURES below.
 set(DDM_EXAMPLE_RANKS "2;4" CACHE STRING "Rank counts of the example tests (ctest -L examples)")
 
 # ddm_example_tests(<program> <source>): the RUN lines of <source> are tests of the program <program>
@@ -81,6 +84,12 @@ if (${dune-pdelab_FOUND})
    ddm_example_tests(ex9 ex9.cc)
 endif()
 
+# The optional dependencies that were found, for the RUN(<feature>) lines
+set(ddm_example_features "")
+if(TARGET PkgConfig::PETSc)
+  list(APPEND ddm_example_features petsc)
+endif()
+
 if(ddm_example_tests_calls AND MPIEXEC_EXECUTABLE)
   # file(GENERATE), because the paths of the programs ($<TARGET_FILE:...>) are only known when the build files are written
   file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/example_tests_include.cmake" CONTENT
@@ -90,6 +99,7 @@ set(DDM_EXAMPLE_PREFLAGS [==[${MPIEXEC_PREFLAGS}]==])
 set(DDM_EXAMPLE_POSTFLAGS [==[${MPIEXEC_POSTFLAGS}]==])
 set(DDM_EXAMPLE_SOURCE_DIR [==[${PROJECT_SOURCE_DIR}]==])
 set(DDM_EXAMPLE_RUN_DIR [==[${CMAKE_CURRENT_BINARY_DIR}/runs]==])
+set(DDM_EXAMPLE_FEATURES [==[${ddm_example_features}]==])
 include([==[${CMAKE_CURRENT_SOURCE_DIR}/example_tests.cmake]==])
 ${ddm_example_tests_calls}")
   set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/example_tests_include.cmake")
