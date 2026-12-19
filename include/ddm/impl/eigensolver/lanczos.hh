@@ -131,6 +131,7 @@ private:
     logger::debug_all("{}starting: n={} nev={} ncv={} blocksize={} shift={}", log.diagnostic_prefix(), n, nev, ncv, s, this->shift());
     shift_invert_ = this->make_shift_invert(config_, this->shift());
     BX_ = this->A()->create_domain_multivector(s);
+    BX_is_Bv_ = false;
     tmp_ = this->A()->create_domain_multivector(s);
     rng_.seed(0);
 
@@ -155,7 +156,7 @@ private:
       {
         {
           Logger::ScopedLog sl_op{operator_event};
-          apply_operator(*storage->columns(m, s), *storage->columns(m + s, s)); // w = S v
+          apply_operator(*storage->columns(m, s), *storage->columns(m + s, s), BX_is_Bv_); // w = S v
           n_op += s;
         }
         Logger::ScopedLog sl_orth{orthonormalize_event};
@@ -241,10 +242,11 @@ private:
     tmp_.reset();
   }
 
-  // W = P (A - sigma B)^{-1} P^T B X, where P and P^T are left out if they are not set
-  void apply_operator(const MultiVec<T>& X, MultiVec<T>& W)
+  // W = P (A - sigma B)^{-1} P^T B X, where P and P^T are left out if they are not set. If BX_known, BX_ holds B X
+  // already.
+  void apply_operator(const MultiVec<T>& X, MultiVec<T>& W, bool BX_known = false)
   {
-    this->B()->spmm(X, *BX_);
+    if (!BX_known) this->B()->spmm(X, *BX_);
     if (this->projection_transposed()) {
       this->projection_transposed()(*BX_, *tmp_);
       BX_->copy_from(*tmp_);
@@ -270,22 +272,31 @@ private:
   // the harmonic spaces of subdomains with few boundary dofs. The later replacements are plain random blocks then, like
   // in ARPACK and Spectra. They are B-orthogonal to the range of S, so their Ritz values are zero up to rounding, and the
   // wanted Ritz vectors don't contain them.
+  //
+  // Each pass computes B W twice, in BX_: before the projection (in the first pass also for the norms) and before
+  // svqb(). The second pass does not reuse the B W that the first svqb() transformed along with W: for nearly dependent
+  // directions, svqb() scales W up by a large factor, and the rounding errors of B W with it, but the second projection
+  // must be accurate to remove the errors of the first one. The second svqb() is well conditioned, so afterwards BX_ is
+  // B times the result to working precision, and BX_is_Bv_ tells the next operator application to use it.
   std::pair<Matrix, Matrix> orthonormalize(MultiVec<T>& X, Index j, Index s, int attempt = 0)
   {
     const auto V = X.columns(0, j);
     auto W = X.columns(j, s);
+    auto BW = BX_->columns(0, s);
 
     // A direction is dependent if its B-norm after the projection is at the level of the rounding errors of the
     // projection, i.e. below tol times the largest B-norm of a column before it. Directions that are only small (e.g.
     // because the eigenvalues of S decay quickly) are kept, the second pass orthonormalizes them to working precision.
     constexpr Real tol = 1000 * std::numeric_limits<Real>::epsilon();
+    this->B()->spmm(*W, *BW);
     std::vector<T> norms2(s);
-    W->column_dots(*B_times(*W), norms2);
+    W->column_dots(*BW, norms2);
     Real scale = 0;
     for (auto x : norms2) scale = std::max(scale, std::real(x));
 
-    const Matrix C1 = project_out(*V, *W);
-    const auto [R1, good] = svqb(*W, tol * tol * scale);
+    const Matrix C1 = project_out(*V, *W, *BW);
+    this->B()->spmm(*W, *BW);
+    const auto [R1, good] = svqb(*W, *BW, tol * tol * scale);
 
     // Second pass on the directions that are kept, which are orthonormal now. There is none if the whole block is
     // dependent (svqb() must not see an empty block).
@@ -293,8 +304,11 @@ private:
     Matrix R = Matrix::Zero(s, s);
     if (good > 0) {
       auto W_good = X.columns(j, good);
-      const Matrix C2 = project_out(*V, *W_good);
-      const auto [R2, good2] = svqb(*W_good, tol * tol);
+      auto BW_good = BX_->columns(0, good);
+      this->B()->spmm(*W_good, *BW_good);
+      const Matrix C2 = project_out(*V, *W_good, *BW_good);
+      this->B()->spmm(*W_good, *BW_good);
+      const auto [R2, good2] = svqb(*W_good, *BW_good, tol * tol);
       DDM_CHECK(good2 == good, "lanczos eigensolver: the second orthonormalization of a block found dependent directions");
 
       // W_before = V C1 + W_1 R1 with only the good columns of W_1 contributing, and W_1 = V C2 + W_2 R2 on those columns
@@ -316,13 +330,14 @@ private:
       X.columns(j + good, s - good)->copy_from(*Z->columns(0, s - good));
       orthonormalize(X, j + good, s - good, attempt + 1); // C and R are not needed, the rows of R of these columns are zero
     }
+    BX_is_Bv_ = good == s; // otherwise BX_ is B times the replaced columns only
     return {C, R};
   }
 
-  // W <- W - V <V, W>, returns <V, W>
-  Matrix project_out(const MultiVec<T>& V, MultiVec<T>& W)
+  // W <- W - V <V, W> for BW = B W, returns <V, W>. BW is not updated.
+  Matrix project_out(const MultiVec<T>& V, MultiVec<T>& W, const MultiVec<T>& BW)
   {
-    const Matrix C = dot(V, *B_times(W));
+    const Matrix C = dot(V, BW);
     V.mult(*to_backend(C, V), W, T(-1), T(1));
     return C;
   }
@@ -331,11 +346,12 @@ private:
   // Wu 2002): with <W, W> = U Lambda U^H, W <- W U Lambda^{-1/2}, so W_before = W_after R with R = Lambda^{1/2} U^H. The
   // eigenvalues are in decreasing order. Those up to tiny belong to directions in which W is numerically rank deficient:
   // their columns of W and rows of R are set to zero. Returns R and the number of the other ("good") columns, which come
-  // first.
-  std::pair<Matrix, Index> svqb(MultiVec<T>& W, Real tiny)
+  // first. BW = B W on entry, and BW is transformed like W, so BW = B W on exit up to rounding errors that grow with
+  // Lambda^{-1/2}.
+  std::pair<Matrix, Index> svqb(MultiVec<T>& W, MultiVec<T>& BW, Real tiny)
   {
     const Index s = W.cols();
-    const Eigen::SelfAdjointEigenSolver<Matrix> eig(dot(W, *B_times(W))); // only reads the lower triangle
+    const Eigen::SelfAdjointEigenSolver<Matrix> eig(dot(W, BW)); // only reads the lower triangle
     DDM_CHECK(eig.info() == Eigen::Success, "lanczos eigensolver: eigendecomposition of a Gram matrix failed");
 
     Matrix M = Matrix::Zero(s, s); // U Lambda^{-1/2}
@@ -348,16 +364,10 @@ private:
       R.row(i) = eig.eigenvectors().col(s - 1 - i).adjoint() * std::sqrt(lambda);
       ++good;
     }
-    W.mult_in_place(*to_backend(M, W));
+    const auto M_backend = to_backend(M, W);
+    W.mult_in_place(*M_backend);
+    BW.mult_in_place(*M_backend);
     return {R, good};
-  }
-
-  // B W, in a buffer that is valid until the next call
-  std::unique_ptr<MultiVec<T>> B_times(const MultiVec<T>& W)
-  {
-    auto BW = BX_->columns(0, W.cols());
-    this->B()->spmm(W, *BW);
-    return BW;
   }
 
   // The eigenpairs of the Hermitian matrix T, ordered by decreasing magnitude of the eigenvalues
@@ -460,6 +470,7 @@ private:
   // Set up for the duration of a solve
   typename Eigensolver<T>::ShiftInvert shift_invert_; ///< (A - sigma B)^{-1} or its replacement
   std::unique_ptr<MultiVec<T>> BX_;                   ///< B times a block
+  bool BX_is_Bv_ = false;                             ///< BX_ is B v for the next block v, see orthonormalize()
   std::unique_ptr<MultiVec<T>> tmp_;                  ///< a block
   std::mt19937 rng_;
 
