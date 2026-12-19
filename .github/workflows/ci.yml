@@ -3,7 +3,9 @@
 # GitHub with all branches, so this runs for every push to GitLab.
 #
 # The job runs in a Debian container with GCC 14, CMake >= 3.25 (the superbuild), OpenMPI and BLAS/LAPACK. The DUNE
-# modules, METIS, ParMETIS, SuiteSparse, Eigen and Spectra come from the submodules.
+# modules, METIS, ParMETIS, SuiteSparse, Eigen and Spectra come from the submodules. PETSc is Debian's petsc-dev (built
+# against the same OpenMPI, with hypre and MUMPS), so the petsc preconditioner, its unit test and the `// RUN(petsc):`
+# lines are tested too; pkg-config finds it without further settings.
 name: CI
 
 on:
@@ -29,7 +31,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git g++ cmake ninja-build pkg-config python3 \
-            libopenmpi-dev openmpi-bin libopenblas-dev liblapack-dev
+            libopenmpi-dev openmpi-bin libopenblas-dev liblapack-dev petsc-dev
 
       # git has to be installed first, otherwise checkout downloads an archive without the submodules
       - uses: actions/checkout@v5
