@@ -13,6 +13,8 @@ namespace ddm {
  *
  *  Sums over the owned entries only and reduces over all ranks, which counts every global index
  *  exactly once. That is exact for the consistent vectors dune-ddm exchanges everywhere.
+ *
+ *  @ingroup solvers
  */
 template <class T>
 class ConsistentScalarProduct : public Dune::ScalarProduct<Vec<T>> {

@@ -5,9 +5,10 @@
 #
 #     doxygen doc/Doxyfile
 #
-# and open doc/html/index.html. From the build directory, `make docs` does the
-# same thing. `make docs-coverage` reruns the same configuration with
-# EXTRACT_ALL disabled to list undocumented entities.
+# and open doc/html/index.html. `cmake --build build --target docs` does the
+# same thing. Doxygen's warnings go to the terminal, so a run without output
+# found nothing wrong. `cmake --build build --target docs-coverage` reruns the
+# same configuration with EXTRACT_ALL disabled to list undocumented entities.
 #
 # This is a deliberately standalone Doxyfile rather than DUNE's
 # add_doxygen_target() machinery (doc/doxygen/Doxylocal + generated Doxyfile),
@@ -28,19 +29,26 @@ OUTPUT_LANGUAGE        = English
 #---------------------------------------------------------------------------
 # Input
 #---------------------------------------------------------------------------
+# doc/pages holds the documentation that belongs to no header: the main page,
+# the configuration guide, the topics and the namespaces.
 INPUT                  = README.md \
-                         dune/ddm
+                         include/ddm \
+                         doc/pages
 RECURSIVE              = YES
-FILE_PATTERNS          = *.hh *.cc *.md
-USE_MDFILE_AS_MAINPAGE = README.md
+FILE_PATTERNS          = *.hh *.md *.dox
+# Emacs lock files (.#name.hh) are dangling symlinks that match *.hh.
+EXCLUDE_PATTERNS       = .#*
 
 # Sources that @include / @snippet can pull code from.
 EXAMPLE_PATH           = examples
 EXAMPLE_RECURSIVE      = NO
 
-# Show paths relative to the repository root instead of absolute ones.
-STRIP_FROM_PATH        = .
-STRIP_FROM_INC_PATH    = .
+# Show header paths as users include them: ddm/vec/vec.hh, so a class page
+# reads `#include <ddm/vec/vec.hh>`. Doxygen strips the longest matching
+# prefix; the project root (.) gives the other files short names, e.g. the
+# page md_README of README.md.
+STRIP_FROM_PATH        = include .
+STRIP_FROM_INC_PATH    = include
 
 #---------------------------------------------------------------------------
 # What to extract
@@ -51,9 +59,15 @@ STRIP_FROM_INC_PATH    = .
 # for the report on what is still missing a comment.
 EXTRACT_ALL            = YES
 EXTRACT_PRIVATE        = NO
+# The base classes (Prec, Solver, MultiVec, ...) declare the functions that an
+# implementation overrides as private virtual do_*() functions.
+EXTRACT_PRIV_VIRTUAL   = YES
 EXTRACT_STATIC         = YES
 EXTRACT_LOCAL_CLASSES  = YES
 EXTRACT_ANON_NSPACES   = NO
+# `detail` namespaces hold implementation details, not API. The source browser
+# still shows their code.
+EXCLUDE_SYMBOLS        = detail
 HIDE_UNDOC_MEMBERS     = NO
 HIDE_UNDOC_CLASSES     = NO
 INTERNAL_DOCS          = NO
@@ -71,11 +85,19 @@ SORT_MEMBERS_CTORS_1ST = YES
 # first sentence act as the brief where @brief is absent.
 JAVADOC_AUTOBRIEF      = YES
 QT_AUTOBRIEF           = NO
+# Keeps "e.g. " and "i.e. " from ending the brief description, see the file.
+INPUT_FILTER           = "sed -E -f doc/brief.sed"
+# Retitles the README, see the file.
+FILTER_PATTERNS        = "*/README.md=sed -E -f doc/readme.sed"
 MULTILINE_CPP_IS_BRIEF = NO
 INHERIT_DOCS           = YES
 MARKDOWN_SUPPORT       = YES
 AUTOLINK_SUPPORT       = YES
 TAB_SIZE               = 2
+# "@config <where the keys are read>" followed by a list of the keys documents
+# the config of a class or function; all of them are collected on the page
+# "Configuration reference".
+ALIASES                = "config=\xrefitem config \"Config\" \"Configuration reference\""
 
 #---------------------------------------------------------------------------
 # C++ handling
@@ -87,24 +109,27 @@ EXPAND_ONLY_PREDEF     = YES
 SEARCH_INCLUDES        = NO
 
 # Document the code paths that are active in a full-featured build, and define
-# DOXYGEN so headers can hide things from the docs with #ifndef DOXYGEN.
+# DOXYGEN so headers can hide things from the docs with #ifndef DOXYGEN. These
+# are the optional-dependency macros the headers test.
 PREDEFINED             = DOXYGEN=1 \
-                         HAVE_MPI=1 \
-                         HAVE_DUNE_PDELAB=1 \
-                         HAVE_SUITESPARSE_UMFPACK=1 \
+                         DUNE_DDM_HAVE_MKL_PARDISO=1 \
                          DUNE_DDM_HAVE_SPECTRA=1 \
                          DUNE_DDM_HAVE_STRUMPACK=1
 
 #---------------------------------------------------------------------------
 # Warnings
 #---------------------------------------------------------------------------
-QUIET                  = NO
+# QUIET drops the progress messages, so the terminal shows only warnings, in
+# file:line form that editors can jump to.
+QUIET                  = YES
 WARNINGS               = YES
 WARN_IF_DOC_ERROR      = YES
 WARN_IF_UNDOCUMENTED   = YES
-WARN_NO_PARAMDOC       = YES
+# Parameters are usually named in backticks in the running text, and only
+# functions with several parameters have @param lists. WARN_IF_INCOMPLETE_DOC
+# (on by default) still checks that such a list names all parameters.
+WARN_NO_PARAMDOC       = NO
 WARN_AS_ERROR          = NO
-WARN_LOGFILE           = doc/doxygen-warnings.log
 
 #---------------------------------------------------------------------------
 # HTML output
@@ -114,12 +139,14 @@ GENERATE_LATEX         = NO
 GENERATE_XML           = NO
 SEARCHENGINE           = YES
 HTML_DYNAMIC_SECTIONS  = YES
+# The order of the navigation: overview, topics and guides before the
+# generated class and file lists.
+LAYOUT_FILE            = doc/DoxygenLayout.xml
 
 # Render \f$ ... \f$ formulas with MathJax rather than by shelling out to
-# latex. The headers use amsmath commands (\operatorname, \text) that are not
-# in doxygen's default latex preamble, which makes the latex path fail; MathJax
-# handles them out of the box and keeps the build to a few seconds. The cost is
-# that viewing the pages needs network access for the MathJax CDN.
+# latex. MathJax knows amsmath commands such as \operatorname and \text, which
+# doxygen's default latex preamble lacks, and needs no latex install. The cost
+# is that viewing formulas needs network access for the MathJax CDN.
 USE_MATHJAX            = YES
 MATHJAX_VERSION        = MathJax_3
 MATHJAX_FORMAT         = chtml
@@ -165,11 +192,16 @@ MAX_DOT_GRAPH_DEPTH    = 3
 #---------------------------------------------------------------------------
 # Cross-linking into the upstream DUNE documentation
 #---------------------------------------------------------------------------
-# Building the vendored modules' docs (`make doc` in the build tree) produces
-# .tag files. Pointing TAGFILES at them turns references to Dune::BCRSMatrix &
-# co. into links. Left off by default because it requires those docs to be
-# built first, which takes a while:
+# Once the DUNE docs are built in the build tree,
 #
-# TAGFILES = build/extern/dune-common/doc/doxygen/dune-common.tag=../../../build/extern/dune-common/doc/doxygen/html \
-#            build/extern/dune-istl/doc/doxygen/dune-istl.tag=../../../build/extern/dune-istl/doc/doxygen/html
+#     cmake --build build --target doxygen_dune-istl
+#
+# (which builds dune-common's as well), the TAGFILES line below turns
+# references to Dune::BCRSMatrix & co. into links to those pages. Each
+# location after '=' is relative to doc/html. It is off by default because the
+# DUNE docs have to be built first, and because doxygen then also prints
+# warnings about the DUNE tag files, which bury dune-ddm's own warnings.
+#
+# TAGFILES = build/extern/dune-common/doc/doxygen/dune-common.tag=../../build/extern/dune-common/doc/doxygen/html \
+#            build/extern/dune-istl/doc/doxygen/dune-istl.tag=../../build/extern/dune-istl/doc/doxygen/html
 GENERATE_TAGFILE       = doc/dune-ddm.tag

@@ -16,6 +16,14 @@
 #include <utility>
 
 namespace ddm {
+/** The sparse LU factorisation of UMFPACK. Sequential matrices only.
+ *
+ *  apply_transposed() solves with `A^T`, or `A^H` for complex T.
+ *
+ *  @config `type = umfpack`, no keys. `type = lu` selects it too, except for `float` with STRUMPACK available.
+ *
+ *  @ingroup lu
+ */
 template <class T>
 class UMFPACKPrec final : public Prec<T> {
 public:
@@ -90,7 +98,8 @@ private:
   Dune::UMFPack<Dune::Experimental::BCRSMatrix<T>> solver_;
 };
 
-// UMFPACK can't handle float, so we create a template specialisation that just throws when constructed
+/// UMFPACK does not support float, so this specialization throws when it is constructed
+/// @ingroup lu
 template <>
 class UMFPACKPrec<float> final : public Prec<float> {
 public:

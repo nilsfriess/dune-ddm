@@ -30,21 +30,23 @@ namespace ddm {
  *  sense with restricted + deflated, which is their default. For the others the default is additive + additive, the
  *  combination that the theory of GenEO analyses; restricted + additive and restricted + deflated work for them too.
  *
- *  Config:
- *  - coarse_mode:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
- *  - coarse_space_type: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
- *  - overlap:           overlap of the fine level, takes precedence over fine.overlap
- *  - pou:               partition of unity of both levels, takes precedence over fine.pou
- *  - fine:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem and
- *                       msgfem_ring
- *  - coarse:            config of the coarse correction (see CoarseCorrection)
- *  - coarse_space:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
- *                       ring_coarse_space())
+ *  @config `type = tlschwarz`
+ *  - `coarse_mode`:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
+ *  - `coarse_space_type`: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
+ *  - `overlap`:           overlap of the fine level, takes precedence over fine.overlap
+ *  - `pou`:               partition of unity of both levels, takes precedence over fine.pou
+ *  - `fine`:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem
+ *                         and msgfem_ring
+ *  - `coarse`:            config of the coarse correction (see CoarseCorrection)
+ *  - `coarse_space`:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
+ *                         ring_coarse_space())
+ *
+ *  @ingroup precs
  */
 template <class T>
 class TwoLevelSchwarzPrec final : public Prec<T> {
 public:
-  // Collective
+  /// Sets up the fine level, the coarse space and the coarse correction. Collective.
   TwoLevelSchwarzPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
       : Prec<T>(std::move(A))
       , setup_event_(start_setup_event())
@@ -107,7 +109,7 @@ public:
     logger.endEvent(setup_event_);
   }
 
-  // On a single rank, the matrix is sequential, and so is the preconditioner
+  /// The category of the matrix: on a single rank, the matrix is sequential, and so is the preconditioner
   Dune::SolverCategory::Category category() const override
   {
     return this->mat()->category();

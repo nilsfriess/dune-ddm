@@ -16,6 +16,12 @@
 #include <utility>
 
 namespace ddm {
+/** The incomplete LU factorisation ILU(0) of the local matrix, with ISTL's SeqILU.
+ *
+ *  @config `type = ilu`, no keys
+ *
+ *  @ingroup precs
+ */
 template <class T>
 class IstlILUPrec final : public Prec<T> {
   using NativeMat = typename ddm::IstlMat<T>::Native;

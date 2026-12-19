@@ -16,27 +16,44 @@
 #include <utility>
 
 namespace ddm {
+/** Base class of all solvers of a linear system A x = b.
+ *
+ *  A solver is created with create_solver() from a config whose `type` key names the implementation, e.g. `gmres` for
+ *  GMResSolver, together with the matrix and an optional preconditioner.
+ *
+ *  @config all solvers, e.g. the subtree `solver`
+ *  - `reduction`: relative reduction of the residual norm at which an iterative solver stops (default 1e-8)
+ *  - `maxit`:     maximum number of iterations (default 5000)
+ *  - `verbosity`: output level of an iterative solver, only used on rank 0 (default 0)
+ *  - `info`:      call info() before every solve (default false)
+ *
+ *  To add a solver, derive from this class, implement do_solve() and do_info(), and register a factory with
+ *  register_solver(). The public functions check their arguments before they call the implementation.
+ *
+ *  @ingroup solvers
+ */
 template <class T>
 class Solver {
 public:
-  using value_type = T;
+  using value_type = T; ///< the scalar type
 
   virtual ~Solver() = default;
   Solver(const Solver&) = delete;
   Solver& operator=(const Solver&) = delete;
 
-  // Statistics of the last solve() with a single right-hand side. Iterative solvers set them, the others keep the
-  // defaults.
+  /// Statistics of the last solve() with a single right-hand side. Iterative solvers set them, the others keep the
+  /// defaults.
   struct Result {
-    int iterations = 0;
-    bool converged = true;
+    int iterations = 0;    ///< the number of iterations
+    bool converged = true; ///< whether the solver reached the reduction
     double reduction = 0; ///< reduction of the residual norm, in the norm the solver uses
     double rate = 0;      ///< mean reduction per iteration
     double elapsed = 0;   ///< in seconds
   };
+  /// The statistics of the last solve() with a single right-hand side
   const Result& last_result() const { return result_; }
 
-  // Solves A x = b, x is used as the initial guess
+  /// Solves `A x = b`, `x` is used as the initial guess
   void solve(const Vec<T>& b, Vec<T>& x)
   {
     check_solve_args(b.multivec(), x.multivec(), "solve()");
@@ -44,7 +61,7 @@ public:
     do_solve(b, x);
   }
 
-  // Solves A X = B column by column, X is used as the initial guess
+  /// Solves `A X = B` column by column, `X` is used as the initial guess
   void solve(const MultiVec<T>& B, MultiVec<T>& X)
   {
     check_solve_args(B, X, "solve()");
@@ -52,7 +69,7 @@ public:
     do_solve_multi(B, X);
   }
 
-  // Solves A^T x = b, x is used as the initial guess. Not every solver supports this, the others throw
+  /// Solves `A^T x = b`, `x` is used as the initial guess. Not every solver supports this, the others throw.
   void solve_transposed(const Vec<T>& b, Vec<T>& x)
   {
     check_solve_args(b.multivec(), x.multivec(), "solve_transposed()");
@@ -60,7 +77,8 @@ public:
     do_solve_transposed(b, x);
   }
 
-  // Solves A^T X = B column by column, X is used as the initial guess. Not every solver supports this, the others throw
+  /// Solves `A^T X = B` column by column, `X` is used as the initial guess. Not every solver supports this, the others
+  /// throw.
   void solve_transposed(const MultiVec<T>& B, MultiVec<T>& X)
   {
     check_solve_args(B, X, "solve_transposed()");
@@ -68,19 +86,20 @@ public:
     do_solve_transposed_multi(B, X);
   }
 
+  /// The system matrix A
   const std::shared_ptr<const Mat<T>>& mat() const
   {
     return A_;
   }
 
-  // nullptr if the solver is unpreconditioned
+  /// The preconditioner, `nullptr` if the solver is unpreconditioned
   const std::shared_ptr<Prec<T>>& prec() const
   {
     return P_;
   }
 
-  // Print info about the solver, the system matrix, the preconditioner etc.
-  // Is called automatically if the option `-solver.info true` is passed
+  /// Prints information about the solver, the preconditioner and the system matrix on rank 0. Called before every
+  /// solve if the config sets `info = true`.
   void info() const
   {
     logger::info("Linear solver info (only info on rank 0 is printed)");
@@ -117,21 +136,24 @@ public:
     }
   }
 
-  // Default values or config entry for common values the solvers need
+  /// The config value `reduction`: the relative reduction of the residual norm at which an iterative solver stops
   double reduction() const
   {
     return reduction_;
   }
+  /// The config value `maxit`: the maximum number of iterations
   int maxit() const
   {
     return maxit_;
   }
+  /// The config value `verbosity` on rank 0, 0 on the other ranks
   int verbosity() const
   {
     return verbosity_;
   }
 
 protected:
+  /// Reads the config values of all solvers (see the class description). `A` must be square, `P` may be `nullptr`.
   Solver(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P)
       : A_(std::move(A))
       , P_(std::move(P))
@@ -147,6 +169,7 @@ protected:
     if (!this->mat()->sequential() && this->mat()->communication()->rank() != 0) verbosity_ = 0;
   }
 
+  /// For implementations: stores the statistics of a solve, see last_result()
   void set_result(const Result& result) { result_ = result; }
 
 private:
@@ -172,22 +195,26 @@ private:
     }
   }
 
-  // Every solver implements the solve for one vector
+  /// Implements solve() for one vector. Every solver implements this.
   virtual void do_solve(const Vec<T>& b, Vec<T>& x) = 0;
 
-  // Solvers that can do better than one solve per column override this
+  /// Implements solve() for a multivector. The default applies do_solve() to each column, solvers that can do better
+  /// override this.
   virtual void do_solve_multi(const MultiVec<T>& B, MultiVec<T>& X)
   {
     for_each_column(B, X, [this](const Vec<T>& b, Vec<T>& x) { do_solve(b, x); });
   }
 
+  /// Implements solve_transposed() for one vector. The default throws.
   virtual void do_solve_transposed(const Vec<T>&, Vec<T>&) { DDM_CHECK(false, "solver: solve_transposed() is not supported by this solver"); }
 
+  /// Implements solve_transposed() for a multivector. The default applies do_solve_transposed() to each column.
   virtual void do_solve_transposed_multi(const MultiVec<T>& B, MultiVec<T>& X)
   {
     for_each_column(B, X, [this](const Vec<T>& b, Vec<T>& x) { do_solve_transposed(b, x); });
   }
 
+  /// Implements the part of info() that is specific to the solver
   virtual void do_info() const = 0;
 
   std::shared_ptr<const Mat<T>> A_;
@@ -202,25 +229,37 @@ private:
   int verbosity_;
 };
 
+/// The Registry of the solver types. A factory receives the config, the matrix and the preconditioner.
+/// @ingroup extending
 template <class T>
 using SolverRegistry = Registry<std::shared_ptr<Solver<T>>, std::shared_ptr<const Mat<T>>, std::shared_ptr<Prec<T>>>;
 
-// Registers a solver that works for any backend
+/// Registers a solver type that works for any backend
+/// @ingroup extending
 template <class T>
 void register_solver(std::string name, typename SolverRegistry<T>::Factory factory)
 {
   SolverRegistry<T>::instance().add(std::move(name), std::move(factory));
 }
 
-// Registers a solver that is only used for matrices of the given backend. It takes precedence over one with the same
-// name that is registered for any backend.
+/** Registers a solver type that is only used for matrices of the given backend. It takes precedence over one with the
+ *  same name that is registered for any backend.
+ *
+ *  @ingroup extending
+ */
 template <class T>
 void register_solver(std::string name, BackendId backend, typename SolverRegistry<T>::Factory factory)
 {
   SolverRegistry<T>::instance().add(std::move(name), backend, std::move(factory));
 }
 
-// P may be nullptr for an unpreconditioned solver
+/** Creates the solver of type `config["type"]` for the matrix `A` and the preconditioner `P`.
+ *
+ *  The type defaults to `gmres`. `P` may be `nullptr` for an unpreconditioned solver, and is usually made with
+ *  create_prec(). The solver reads its own options from `config`, see Solver for those of all solvers.
+ *
+ *  @ingroup solvers
+ */
 template <class T>
 std::shared_ptr<Solver<T>> create_solver(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P = nullptr)
 {
@@ -230,9 +269,13 @@ std::shared_ptr<Solver<T>> create_solver(const Dune::ParameterTree& config, std:
   return SolverRegistry<T>::instance().create_for_backend("solver", config, "gmres", backend, std::move(A), std::move(P));
 }
 
-/** Creates the solver for a subproblem, e.g. a subdomain or coarse problem, from the config of the solver and of its
- *  preconditioner. Unlike create_solver(), the default is an exact solve with the LU decomposition of A's backend: the
- *  solver type defaults to "direct" and, if the solver is "direct", the preconditioner type to "lu".
+/** Creates the solver for a subproblem (a subdomain or coarse problem) from the config of the solver and of its
+ *  preconditioner.
+ *
+ *  Unlike create_solver(), the default is an exact solve with the LU decomposition of the backend of `A`: the solver
+ *  type defaults to `direct` and, if the solver is `direct`, the preconditioner type to `lu`.
+ *
+ *  @ingroup solvers
  */
 template <class T>
 std::shared_ptr<Solver<T>> create_subproblem_solver(const Dune::ParameterTree& solver_config, const Dune::ParameterTree& prec_config, std::shared_ptr<const Mat<T>> A)

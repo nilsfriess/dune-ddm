@@ -17,8 +17,9 @@
 #include <vector>
 
 namespace ddm {
-// The entries of a matrix in CSR form in host memory: the entries of row i are at positions
-// [row_ptr[i], row_ptr[i + 1]) of cols and values.
+/// The entries of a matrix in CSR form in host memory: the entries of row `i` are at the positions
+/// [`row_ptr[i]`, `row_ptr[i + 1]`) of `cols` and `values`.
+/// @ingroup linalg
 template <class T>
 struct HostCsr {
   std::vector<Index> row_ptr;
@@ -26,31 +27,40 @@ struct HostCsr {
   std::vector<T> values;
 };
 
-// Interface implemented by the matrix backends: a sequential matrix in local numbering, without any knowledge of
-// other ranks. Users of the library work with Mat<T>, which holds a LocalMat<T> and adds the parallel semantics.
-//
-// The public functions check their arguments and then call the corresponding do_*() function, so implementations
-// can rely on valid arguments.
+/** A sequential matrix in local numbering, without any knowledge of other ranks: the interface that the matrix backends
+ *  implement.
+ *
+ *  Users of the library work with Mat, which holds a LocalMat and adds the parallel semantics.
+ *
+ *  The public functions check their arguments and then call the corresponding do_*() function, so implementations can
+ *  rely on valid arguments. To add a backend, derive from this class, implement its pure virtual functions, and
+ *  register a factory with register_local_mat().
+ *
+ *  @ingroup linalg
+ */
 template <class T>
 class LocalMat {
 public:
-  using field_type = T;
+  using field_type = T; ///< the scalar type
 
   virtual ~LocalMat() = default;
   LocalMat& operator=(const LocalMat&) = delete;
 
+  /// The number of rows
   virtual Index rows() const = 0;
+  /// The number of columns
   virtual Index cols() const = 0;
+  /// The backend that stores the matrix
   virtual BackendId backend() const = 0;
 
-  // The pattern the matrix was created with
+  /// The pattern the matrix was created with
   const Pattern& pattern() const
   {
     return pattern_;
   }
 
-  // Adds the dense block `vals` (column-major, rows.size() x cols.size()) at the given indices.
-  // Every (rows[r], cols[c]) must be part of the pattern.
+  /// Adds the dense block `vals` (column-major, `rows.size()` x `cols.size()`) at the given indices. Every
+  /// (`rows[r]`, `cols[c]`) must be part of the pattern. Afterwards, the matrix has to be assembled again.
   void add_values(std::span<const Index> rows, std::span<const Index> cols, std::span<const T> vals)
   {
     DDM_CHECK(vals.size() == rows.size() * cols.size(), "mat: add_values() expects {} values, got {}", rows.size() * cols.size(), vals.size());
@@ -60,21 +70,25 @@ public:
     do_add_values(rows, cols, vals);
   }
 
-  // Must be called after the last add_values() and before the matrix is used
+  /// Finishes the assembly. Must be called after the last add_values() and before the matrix is used.
   void assemble()
   {
     do_assemble();
     assembled_ = true;
   }
 
+  /// Whether assemble() has been called after the last add_values()
   bool is_assembled() const
   {
     return assembled_;
   }
 
-  // Sets all entries in the given rows to zero and the diagonal entries of these rows to diag, e.g. to impose
-  // Dirichlet conditions. The diagonal entries must be part of the pattern. Only the rows are changed, so a symmetric
-  // matrix generally becomes nonsymmetric.
+  /** Sets all entries in the given rows to zero and the diagonal entries of these rows to `diag`, e.g. to impose
+   *  Dirichlet conditions.
+   *
+   *  The matrix must be assembled and square, and the diagonal entries must be part of the pattern. Only the rows are
+   *  changed, so a symmetric matrix generally becomes nonsymmetric, see zero_rows_and_cols().
+   */
   void zero_rows(std::span<const Index> rows, T diag = T{1})
   {
     DDM_CHECK(assembled_, "mat: zero_rows() called before assemble()");
@@ -83,21 +97,21 @@ public:
     do_zero_rows(rows, diag);
   }
 
-  // y = A x
+  /// `y = A x`
   void mv(const Vec<T>& x, Vec<T>& y) const
   {
     check_mv_args(x, y, "mv()");
     do_mv(x, y);
   }
 
-  // y = y + alpha * A x
+  /// `y = y + alpha * A x`
   void usmv(T alpha, const Vec<T>& x, Vec<T>& y) const
   {
     check_mv_args(x, y, "usmv()");
     do_usmv(alpha, x, y);
   }
 
-  // Y = A X, column by column
+  /// `Y = A X`, column by column
   void spmm(const MultiVec<T>& X, MultiVec<T>& Y) const
   {
     DDM_CHECK(assembled_, "mat: spmm() called before assemble()");
@@ -111,11 +125,11 @@ public:
     do_spmm(X, Y);
   }
 
-  // Returns a zero-initialized vector x from the domain of the matrix, i.e. one that can be used in mv(x, y)
+  /// A zero vector `x` from the domain of the matrix, i.e. one that can be used in `mv(x, y)`
   virtual Vec<T> create_domain_vector() const = 0;
 
-  // Sets all entries in the given rows and columns to zero and the diagonal entries of these rows to diag, e.g. to
-  // impose Dirichlet conditions symmetrically. The diagonal entries must be part of the pattern.
+  /// Sets all entries in the given rows and columns to zero and the diagonal entries of these rows to `diag`, e.g. to
+  /// impose Dirichlet conditions symmetrically. The diagonal entries must be part of the pattern.
   void zero_rows_and_cols(std::span<const Index> idx, T diag = T{1})
   {
     DDM_CHECK(assembled_, "mat: zero_rows_and_cols() called before assemble()");
@@ -124,37 +138,37 @@ public:
     do_zero_rows_and_cols(idx, diag);
   }
 
-  // Returns a zero-initialized vector y from the range of the matrix, i.e. one that can be used in mv(x, y)
+  /// A zero vector `y` from the range of the matrix, i.e. one that can be used in `mv(x, y)`
   virtual Vec<T> create_range_vector() const = 0;
 
-  // Returns a zero-initialized multivector with m columns from the domain of the matrix
+  /// A zero multivector with `m` columns from the domain of the matrix
   std::unique_ptr<MultiVec<T>> create_domain_multivector(Index m) const
   {
     DDM_CHECK(m >= 0, "mat: create_domain_multivector() with negative number of columns {}", m);
     return do_create_domain_multivector(m);
   }
 
-  // Returns a zero matrix of the same type (and thus backend) as *this with the given pattern, which must be finalized
+  /// A zero matrix of the same type (and thus backend) as `*this` with the given pattern, which must be finalized
   std::shared_ptr<LocalMat<T>> create_like(const Pattern& pattern) const
   {
     DDM_CHECK(pattern.is_finalized(), "mat: create_like() requires a finalized pattern");
     return do_create_like(config_, pattern);
   }
 
-  // Returns a copy of the matrix (same type, pattern and values)
+  /// A copy of the matrix: same type, pattern and values
   std::shared_ptr<LocalMat<T>> clone() const
   {
     return do_clone();
   }
 
-  // Returns a zero-initialized multivector with m columns from the range of the matrix
+  /// A zero multivector with `m` columns from the range of the matrix
   std::unique_ptr<MultiVec<T>> create_range_multivector(Index m) const
   {
     DDM_CHECK(m >= 0, "mat: create_range_multivector() with negative number of columns {}", m);
     return do_create_range_multivector(m);
   }
 
-  // Fill the given vector with the matrix's diagonal. Throws if the matrix is not square
+  /// Fills `diag` with the diagonal of the matrix. Throws if the matrix is not square.
   void get_diag(Vec<T>& diag) const
   {
     DDM_CHECK(assembled_, "mat: get_diag() called before assemble()");
@@ -164,20 +178,20 @@ public:
     do_get_diag(diag);
   }
 
-  // Returns the entries of the matrix. Backends that do not support this throw
+  /// The entries of the matrix in host memory. Backends that do not support this throw.
   HostCsr<T> host_csr() const
   {
     DDM_CHECK(assembled_, "mat: host_csr() called before assemble()");
     return do_host_csr();
   }
 
-  // Print info about this matrix
+  /// Prints information about the matrix
   void info() const
   {
     do_info();
   }
 
-  // Scale the matrix rows and columns by the diagonal matrix diag(d)
+  /// Scales the rows and columns by `d`: `A = diag(d) A diag(d)`
   void scale(const Vec<T>& d)
   {
     DDM_CHECK(backend() == d.backend(), "mat: scale() backend mismatch, matrix is {}, vector is {}", to_string(backend()), to_string(d.backend()));
@@ -186,13 +200,14 @@ public:
   }
 
 protected:
+  /// For the implementations: keeps `config` for create_like() and the pattern for pattern()
   explicit LocalMat(const Dune::ParameterTree& config, const Pattern& pattern)
       : config_(config)
       , pattern_(pattern)
   {
   }
 
-  // Only for the implementations of do_clone(), from outside matrices are copied with clone()
+  /// Only for the implementations of do_clone(), from outside matrices are copied with clone()
   LocalMat(const LocalMat&) = default;
 
 private:
@@ -205,21 +220,26 @@ private:
               to_string(y.backend()));
   }
 
-  virtual void do_add_values(std::span<const Index> rows, std::span<const Index> cols, std::span<const T> vals) = 0;
-  virtual void do_assemble() = 0;
-  virtual void do_zero_rows(std::span<const Index> rows, T diag) = 0;
-  virtual void do_zero_rows_and_cols(std::span<const Index> idx, T diag) = 0;
-  virtual void do_mv(const Vec<T>& x, Vec<T>& y) const = 0;
-  virtual void do_usmv(T alpha, const Vec<T>& x, Vec<T>& y) const = 0;
-  virtual void do_spmm(const MultiVec<T>& X, MultiVec<T>& Y) const = 0;
-  virtual void do_get_diag(Vec<T>& diag) const = 0;
-  virtual std::unique_ptr<MultiVec<T>> do_create_domain_multivector(Index m) const = 0;
-  virtual std::unique_ptr<MultiVec<T>> do_create_range_multivector(Index m) const = 0;
-  virtual std::shared_ptr<LocalMat<T>> do_create_like(const Dune::ParameterTree& config, const Pattern& pattern) const = 0;
-  virtual std::shared_ptr<LocalMat<T>> do_clone() const = 0;
-  virtual void do_info() const = 0;
-  virtual void do_scale(const Vec<T>& d) = 0;
+  /// @name Implementations of the public operations
+  /// The arguments are checked, see the public functions.
+  ///@{
+  virtual void do_add_values(std::span<const Index> rows, std::span<const Index> cols, std::span<const T> vals) = 0;        ///< see add_values()
+  virtual void do_assemble() = 0;                                                                                           ///< see assemble()
+  virtual void do_zero_rows(std::span<const Index> rows, T diag) = 0;                                                       ///< see zero_rows()
+  virtual void do_zero_rows_and_cols(std::span<const Index> idx, T diag) = 0;                                               ///< see zero_rows_and_cols()
+  virtual void do_mv(const Vec<T>& x, Vec<T>& y) const = 0;                                                                 ///< see mv()
+  virtual void do_usmv(T alpha, const Vec<T>& x, Vec<T>& y) const = 0;                                                      ///< see usmv()
+  virtual void do_spmm(const MultiVec<T>& X, MultiVec<T>& Y) const = 0;                                                     ///< see spmm()
+  virtual void do_get_diag(Vec<T>& diag) const = 0;                                                                         ///< see get_diag()
+  virtual std::unique_ptr<MultiVec<T>> do_create_domain_multivector(Index m) const = 0;                                     ///< see create_domain_multivector()
+  virtual std::unique_ptr<MultiVec<T>> do_create_range_multivector(Index m) const = 0;                                      ///< see create_range_multivector()
+  virtual std::shared_ptr<LocalMat<T>> do_create_like(const Dune::ParameterTree& config, const Pattern& pattern) const = 0; ///< see create_like()
+  virtual std::shared_ptr<LocalMat<T>> do_clone() const = 0;                                                                ///< see clone()
+  virtual void do_info() const = 0;                                                                                         ///< see info()
+  virtual void do_scale(const Vec<T>& d) = 0;                                                                               ///< see scale()
+  ///@}
 
+  /// Implements host_csr(). The default throws, backends that support it override this.
   virtual HostCsr<T> do_host_csr() const
   {
     DDM_CHECK(false, "mat: host_csr() is not supported by backend {}", to_string(backend()));
@@ -231,16 +251,21 @@ private:
   bool assembled_ = false;
 };
 
+/// The Registry of the local matrix types. A factory receives the config and the finalized pattern.
+/// @ingroup extending
 template <class T>
 using LocalMatRegistry = Registry<std::shared_ptr<LocalMat<T>>, const Pattern&>;
 
+/// Registers a local matrix type
+/// @ingroup extending
 template <class T>
 void register_local_mat(std::string name, typename LocalMatRegistry<T>::Factory factory)
 {
   LocalMatRegistry<T>::instance().add(std::move(name), std::move(factory));
 }
 
-// Creates the local matrix of the type given by config["type"]. The pattern must be finalized
+/// Creates a local matrix of type `config["type"]` (default `istl`) with the given pattern, which must be finalized
+/// @ingroup linalg
 template <class T>
 std::shared_ptr<LocalMat<T>> create_local_mat(const Dune::ParameterTree& config, const Pattern& pattern)
 {
@@ -249,10 +274,9 @@ std::shared_ptr<LocalMat<T>> create_local_mat(const Dune::ParameterTree& config,
   return LocalMatRegistry<T>::instance().create("mat", config, "istl", pattern);
 }
 
-// Creates a local matrix for a matrix derived from `like` (e.g. a subdomain matrix): of the type given by
-// config["type"] if it is set, otherwise of the same type as `like`, so that it has the same backend
-// Returns A + alpha * B as a new matrix of the same type as A, on the union of both patterns. Both matrices must be
-// assembled, and their backend must support host_csr()
+/// `A + alpha * B` as a new matrix of the same type as `A`, on the union of both patterns. Both matrices must be
+/// assembled, and their backend must support host_csr().
+/// @ingroup linalg
 template <class T>
 std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T>& B)
 {
@@ -280,6 +304,13 @@ std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T
   return C;
 }
 
+/** Creates a local matrix with the given pattern for a matrix derived from `like`, e.g. a subdomain matrix.
+ *
+ *  The matrix has the type `config["type"]` if it is set, otherwise the type of `like`, so that it has the same
+ *  backend.
+ *
+ *  @ingroup linalg
+ */
 template <class T>
 std::shared_ptr<LocalMat<T>> create_local_mat_like(const Dune::ParameterTree& config, const Pattern& pattern, const LocalMat<T>& like)
 {

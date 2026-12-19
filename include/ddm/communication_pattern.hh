@@ -18,6 +18,8 @@ namespace ddm {
  * for every locally stored index, on which rank it is owned and which global id it carries. From
  * that it derives, for the broadcast (owner -> copies) and for the reduction (all holders <-> all
  * holders) operation, the list of local indices exchanged with each neighbour.
+ *
+ *  @ingroup parallel
  */
 class CommunicationPattern {
 public:
@@ -27,7 +29,7 @@ public:
     std::vector<int> recv_idx; ///< indices we receive from the peer
   };
 
-  using IndexMap = std::unordered_map<int, PeerIndices>;
+  using IndexMap = std::unordered_map<int, PeerIndices>; ///< peer -> the indices exchanged with it
 
   CommunicationPattern(MPI_Comm comm_, const std::vector<CommunicationNodes>& roots)
   {
@@ -69,6 +71,7 @@ public:
   /// cannot be confused with any other traffic on the communicator that was passed in.
   MPI_Comm communicator() const { return comm; }
 
+  /// The ranks that share at least one index with us, i.e. the peers of the reduction
   const std::vector<int>& neighbours() const { return neighbours_; }
 
 private:

@@ -1,0 +1,65 @@
+// The topics are written inside namespace ddm, so that doxygen links the names of the library without
+// the ddm:: prefix.
+namespace ddm {
+/** @defgroup linalg Matrices and vectors
+ *  @brief The distributed matrix Mat, the vectors Vec and MultiVec, and how they are built.
+ *
+ *  A Mat is the sum of one LocalMat per rank, built from a Pattern with create_mat(). Vectors come from the matrix
+ *  (Mat::create_vectors()) or from create_vec(). The backends implement LocalMat and MultiVec, see #BackendId.
+ */
+
+/** @defgroup istl_backend ISTL backend
+ *  @ingroup linalg
+ *  @brief The implementation of the matrices and vectors with DUNE-ISTL containers in host memory.
+ */
+
+/** @defgroup parallel Parallel layout and communication
+ *  @brief How the ranks share the dofs and exchange their values.
+ *
+ *  Every rank describes each of its local dofs by a CommunicationNodes: the rank that owns it and its global id. A
+ *  Communication built from them sums the values of shared dofs (Communication::reduce()) or copies the values of the
+ *  owners to the other ranks (Communication::broadcast()).
+ */
+
+/** @defgroup subdomains Overlapping subdomains
+ *  @brief The overlapping subdomains of the Schwarz methods, their regions and their partitions of unity.
+ *
+ *  An Overlap extends the index set of a rank by layers of neighbouring dofs. partition_matrix_with_overlap() splits it
+ *  into local subdomains, and a Region is a subset of it, e.g. a ring along its boundary.
+ */
+
+/** @defgroup solvers Solvers
+ *  @brief Solvers for `A x = b`, created with create_solver().
+ */
+
+/** @defgroup precs Preconditioners
+ *  @brief The preconditioners, created with create_prec().
+ */
+
+/** @defgroup lu Sparse direct solvers
+ *  @ingroup precs
+ *  @brief Exact LU factorisations as preconditioners, e.g. for the subdomain and coarse problems.
+ *
+ *  `type = lu` selects the default LU factorisation of the backend, see create_subproblem_solver().
+ */
+
+/** @defgroup coarse_spaces Coarse spaces
+ *  @ingroup precs
+ *  @brief The coarse spaces of TwoLevelSchwarzPrec, selected by its key `coarse_space_type`.
+ */
+
+/** @defgroup eigensolvers Eigensolvers
+ *  @brief Solvers for the generalised eigenproblems `A x = lambda B x` of the spectral coarse spaces.
+ */
+
+/** @defgroup extending Extending the library
+ *  @brief The registries that map `type` names to implementations.
+ *
+ *  To add an implementation, derive from the base class (e.g. Prec), implement its private virtual `do_*()` functions,
+ *  and register a factory with the matching `register_*()` function (e.g. register_prec()).
+ */
+
+/** @defgroup utilities Logging, checks and debugging
+ *  @brief Performance logging, run-time checks, and tools to look inside the library.
+ */
+} // namespace ddm

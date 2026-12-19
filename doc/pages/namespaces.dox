@@ -1,0 +1,10 @@
+/** @namespace ddm
+ *  @brief Domain decomposition preconditioners with spectral coarse spaces.
+ *
+ *  The main types are the distributed matrix Mat, the vector Vec, the preconditioner Prec and the Solver. They are
+ *  created from a config with create_mat(), create_vec(), create_prec() and create_solver().
+ */
+
+/** @namespace ddm::debug
+ *  @brief Tools to look inside the library, e.g. VecSink to pass vectors from a preconditioner to main().
+ */
