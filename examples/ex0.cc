@@ -108,14 +108,17 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   using RF = double;
 
   // Step 1: Make a grid of 64 x 64 squares on the unit square. The option -grid.cells changes the number of squares.
-  // ParMETIS divides the grid between the MPI ranks. The elements of a rank are the subdomain of that rank. The
-  // preconditioner adds the overlap to the subdomains.
+  // ParMETIS divides the grid between the MPI ranks. With -grid.refine r (default 0), every rank then refines its
+  // squares r times. UGGrid makes its coarse grid on rank 0, so for large grids a coarse grid with refinement is much
+  // faster to make. The elements of a rank are the subdomain of that rank. The preconditioner adds the overlap to the
+  // subdomains.
   const auto cells = config.get("grid.cells", Dune::filledArray<dim, unsigned int>(64));
   grid = Dune::StructuredGridFactory<Grid>::createCubeGrid(Dune::FieldVector<double, dim>(0.), Dune::FieldVector<double, dim>(1.), cells);
   const auto gv = grid->leafGridView();
   using GV = std::remove_cvref_t<decltype(gv)>;
   auto part = Dune::ParMetisGridPartitioner<GV>::partition(gv, helper);
   grid->loadBalance(part, 0);
+  grid->globalRefine(config.get("grid.refine", 0));
 
   // Step 2: Assemble A and r. PDELab gives the function space of the Q1 elements. The entity set contains only the
   // elements of this rank. It does not contain the ghost elements of UGGrid.
@@ -212,6 +215,7 @@ int main(int argc, char** argv)
 // RUN: -config examples/ini/methods/nicolaides.ini -grid.cells "32 32"
 // RUN: -config examples/ini/methods/nicolaides.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -grid.cells "16 16" -grid.refine 1
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 3 -grid.cells "32 32"
