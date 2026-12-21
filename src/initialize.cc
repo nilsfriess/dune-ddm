@@ -117,7 +117,7 @@ void register_events()
 #endif
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("ILU", event);
   for (const auto* event : {"coarse space", "apply"}) logger.registerOrGetEvent("Two-level Schwarz", event);
-  for (const auto* event : {"setup", "apply", "coarse solve", "gather", "assemble", "factorize"}) logger.registerOrGetEvent("Coarse correction", event);
+  for (const auto* event : {"setup", "apply", "coarse solve", "rows", "gather", "assemble", "factorize"}) logger.registerOrGetEvent("Coarse correction", event);
   for (const auto* event : {"exchange", "matrix"}) logger.registerOrGetEvent("Neumann", event);
   for (const auto* event : {"solve"}) logger.registerOrGetEvent("Eigensolver", event);
   for (const auto* event : {"operator", "orthonormalize", "restart"}) logger.registerOrGetEvent("Lanczos", event);

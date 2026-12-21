@@ -324,7 +324,16 @@ public:
       }
     }
 
-    coarse_solver_ = create_coarse_solver<T>(config, cs_->overlap->comm->communication_pattern().communicator(), detail::coarse_matrix_rows(A_blocks, *cs_), *this->mat());
+    // With phase barriers (see Logger::set_phase_barriers()), the coarse solver starts on all ranks at the same time,
+    // so its events do not include waiting for the rows of other ranks
+    const MPI_Comm comm = cs_->overlap->comm->communication_pattern().communicator();
+    CoarseRows<T> rows;
+    {
+      Logger::ScopedLog sl_rows{Logger::get().registerOrGetEvent("Coarse correction", "rows")};
+      rows = detail::coarse_matrix_rows(A_blocks, *cs_);
+    }
+    Logger::get().phase_barrier(comm);
+    coarse_solver_ = create_coarse_solver<T>(config, comm, rows, *this->mat());
 
     // Visualise the basis vectors of the debug rank if the user has installed a vector sink. Every vector takes a
     // reduction over all ranks, so all ranks loop over the number of vectors of the debug rank
