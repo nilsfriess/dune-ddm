@@ -76,7 +76,8 @@ public:
    *  @param config the subtree `coarse`
    *  @param comm   the communicator of the ranks that hold rows
    *  @param rows   our rows of A_0
-   *  @param A      the matrix of the fine level, the coarse matrix gets the type of its local matrix by default
+   *  @param A      the matrix of the fine level, the coarse matrix gets the type of its local matrix by default, and is
+   *                declared Hermitian if `A` is
    */
   Rank0CoarseSolver(const Dune::ParameterTree& config, MPI_Comm comm, const CoarseRows<T>& rows, const Mat<T>& A)
       : comm_(comm)
@@ -180,6 +181,7 @@ public:
         if (!block_rows.empty() && !block_cols.empty()) A0_local->add_values(block_rows, block_cols, block_values);
       });
       A0_local->assemble();
+      A0_local->set_hermitian(A.hermitian());
       A0 = std::make_shared<const Mat<T>>(config.sub("mat"), A0_local, nullptr);
       Logger::get().set_stat("Coarse correction/coarse dofs", static_cast<double>(n0));
       Logger::get().set_stat("Coarse correction/coarse nnz", static_cast<double>(pattern.nnz()));

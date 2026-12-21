@@ -38,7 +38,7 @@ namespace ddm {
  *  vanishes on the outermost layer, D A_neu D equals the restriction of the symmetric part to the overlapping subdomain,
  *  scaled by D from both sides. A_neu must be Hermitian, and A_neu and D A_neu D are declared Hermitian (see
  *  LocalMat::set_hermitian()), so the eigensolvers of the methods projected and two_sided factorize
- *  A_neu - sigma D A_neu D with CHOLMOD by default (see Eigensolver::make_shift_invert()).
+ *  A_neu - sigma D A_neu D with Cholesky by default (see Eigensolver::make_shift_invert()).
  *
  *  With inner_product = ring, the harmonic functions are not measured in the A_neu-energy on the overlapping subdomain,
  *  but in the energy of the Neumann matrix on the ring of ring_coarse_space() (see detail::ring_layers()): the energy of
@@ -52,7 +52,7 @@ namespace ddm {
  *  - `inner_product`: subdomain | ring (default subdomain), the energy in which the harmonic functions are measured,
  *                     see msgfem_coarse_space(); ring only works with method two_sided
  *  - `ring_solver`:   only with inner_product ring: config of the solver for the shifted Neumann matrix on the ring
- *                     (see create_subproblem_solver(), default: exact solve)
+ *                     (see create_subproblem_solver(), default: exact solve, with Cholesky if possible)
  *  - `ring_prec`:     config of the preconditioner of that solver (see create_subproblem_solver())
  *
  *  @ingroup coarse_spaces
@@ -118,6 +118,8 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
       const auto ring_dirichlet = ring.region_indices(harmonic_space.dirichlet());
       A_ring->zero_rows_and_cols(ring_dirichlet, T{1});
       B_ring->zero_rows_and_cols(ring_dirichlet, T{0});
+      A_ring->set_hermitian(true);
+      B_ring->set_hermitian(true);
 
       basis = detail::solve_harmonic_gevp_two_sided_ring<T>(config, lhs, rhs, harmonic_space, ring, A_ring, B_ring);
     }
