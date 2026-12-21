@@ -85,7 +85,8 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const RingLay
  *  boundary of the ring.
  *
  *  On the ring, the eigenproblem is A_neu v = lambda D_R A_neu D_R v. A_neu is the Neumann matrix on the ring, so it
- *  also has Neumann conditions on the inner boundary of the ring. D_R is D on the ring, except on its inner boundary,
+ *  also has Neumann conditions on the inner boundary of the ring. Without harmonic, it must be Hermitian as in
+ *  geneo_coarse_space(), otherwise this function throws. D_R is D on the ring, except on its inner boundary,
  *  where it is zero: D_R follows D up to layer 1, where both are 1, and drops to 0 between layers 1 and 2. This is the
  *  cut-off of arXiv:2507.12226: layer 1 is the boundary of the region where D is 1, and it lies inside of the ring.
  *
@@ -142,6 +143,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
     if (debug::has_vec_sink<T>()) all_rings.insert(all_rings.end(), ring_in_overlap.indices().begin(), ring_in_overlap.indices().end());
 
     auto lhs = na.matrix(Dune::ParameterTree{}, ring_in_overlap);
+    if (!harmonic) detail::check_hermitian_neumann_matrix(*lhs, "ring_coarse_space");
 
     // D_R: the partition of unity on the ring, cut off on its inner boundary
     auto ring_pou = lhs->create_domain_vector();

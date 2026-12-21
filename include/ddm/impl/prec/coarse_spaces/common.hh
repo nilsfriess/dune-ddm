@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -58,6 +59,14 @@ std::vector<Index> overlapping_dirichlet_dofs(const Mat<T>& A, const LocalMat<T>
 
   std::ranges::sort(dirichlet);
   return dirichlet;
+}
+
+// Throws if the Neumann matrix A_neu (without Dirichlet conditions) of the coarse space `name` is not Hermitian. The
+// solvers of the GenEO eigenproblem would silently use one triangle only.
+template <class T>
+void check_hermitian_neumann_matrix(const LocalMat<T>& A_neu, std::string_view name)
+{
+  DDM_CHECK(has_hermitian_entries(A_neu), "{}: the Neumann matrix is not Hermitian, but the eigenproblem needs a Hermitian one. For a non-Hermitian matrix, attach a Hermitian one with Mat::attach_symmetric_matrix()", name);
 }
 
 // The layers of the ring of ring_coarse_space(), see ring_layers()

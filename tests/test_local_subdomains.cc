@@ -84,8 +84,9 @@ std::array<double, 16> element_matrix()
   return K;
 }
 
-// Collective
-Laplacian laplacian(int n)
+// The Laplacian with n x n elements. skew is added to entry (0, 1) of every element matrix and subtracted from entry (1, 0),
+// so the matrix is nonsymmetric if it is not zero. Collective
+Laplacian laplacian(int n, double skew = 0)
 {
   int size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
@@ -120,7 +121,9 @@ Laplacian laplacian(int n)
   config["record_values"] = "true";
   L.A = create_mat<double>(config, pattern, std::move(comm));
 
-  const auto K = element_matrix();
+  auto K = element_matrix(); // column-major
+  K[4] += skew;
+  K[1] -= skew;
   for (int ey = first; ey < last; ++ey)
     for (int ex = 0; ex < n; ++ex) {
       const auto dofs = element(ex, ey);
@@ -639,6 +642,32 @@ TestSuite test_two_level_defaults(const Laplacian& L)
   }
   return t;
 }
+
+/* The GenEO coarse spaces throw if the Neumann matrix is not symmetric, unless a symmetric matrix is attached. Two local
+ * subdomains per rank, so that there is a ring on one rank as well. Collective
+ */
+TestSuite test_geneo_nonsymmetric()
+{
+  TestSuite t("geneo, nonsymmetric matrix");
+  const auto L = laplacian(16, 0.1);
+  const auto prec = schwarz(L.A, 1, 2);
+  const auto fine = fine_level(*prec);
+  const auto throws = [&](const CoarseSpaceCase& c) {
+    try {
+      coarse_space(c, fine, L.A);
+    }
+    catch (const Dune::InvalidStateException& e) {
+      return std::string_view(e.what()).find("not Hermitian") != std::string_view::npos;
+    }
+    return false;
+  };
+
+  const std::vector<CoarseSpaceCase> cases{{"geneo", "geneo", {}}, {"geneo_ring", "geneo_ring", {{"extension", "from_ring"}}}};
+  for (const auto& c : cases) t.check(throws(c), std::format("rank {}: {} accepts a nonsymmetric matrix", mpi_rank(), c.name));
+  L.A->attach_symmetric_matrix(laplacian(16).A);
+  for (const auto& c : cases) t.check(coarse_space(c, fine, L.A)->size() > 0, std::format("rank {}: {} has no basis vectors", mpi_rank(), c.name));
+  return t;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -669,6 +698,7 @@ int main(int argc, char** argv)
       }
     }
   t.subTest(test_two_level_defaults(L));
+  t.subTest(test_geneo_nonsymmetric());
   if (size >= 2) t.subTest(test_save_vectors(L));
   return t.exit();
 }

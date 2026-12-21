@@ -8,8 +8,12 @@
 #include "ddm/registry.hh"
 #include "ddm/vec/vec.hh"
 
+#include <algorithm>
+#include <cmath>
 #include <complex>
+#include <dune/common/math.hh>
 #include <dune/common/parametertree.hh>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -321,6 +325,38 @@ std::shared_ptr<LocalMat<T>> add(const LocalMat<T>& A, T alpha, const LocalMat<T
   C->assemble();
   C->set_hermitian(A.hermitian() && B.hermitian() && std::imag(alpha) == 0);
   return C;
+}
+
+/** Whether the entries of the square matrix `A` are Hermitian (symmetric for real `T`) up to rounding errors: `a_ij` and
+ *  `conj(a_ji)` may differ by sqrt(eps) times the largest absolute value in rows i and j, with the machine precision eps
+ *  of `T`. Unlike LocalMat::hermitian(), this looks at the entries and not at the declaration. The backend of `A` must
+ *  support host_csr().
+ *
+ *  @ingroup linalg
+ */
+template <class T>
+bool has_hermitian_entries(const LocalMat<T>& A)
+{
+  using Real = typename Vec<T>::real_type;
+  DDM_CHECK(A.rows() == A.cols(), "mat: has_hermitian_entries() requires a square matrix, but matrix is {}x{}", A.rows(), A.cols());
+  const auto csr = A.host_csr();
+
+  std::vector<Real> row_max(A.rows(), Real{0});
+  for (Index i = 0; i < A.rows(); ++i)
+    for (auto k = csr.row_ptr[i]; k < csr.row_ptr[i + 1]; ++k) row_max[i] = std::max(row_max[i], std::abs(csr.values[k]));
+
+  const Real tolerance = std::sqrt(std::numeric_limits<Real>::epsilon());
+  for (Index i = 0; i < A.rows(); ++i)
+    for (auto k = csr.row_ptr[i]; k < csr.row_ptr[i + 1]; ++k) {
+      // a_ji, zero if it is not in the pattern. The columns of a row are sorted
+      const auto j = csr.cols[k];
+      const auto first = csr.cols.begin() + csr.row_ptr[j];
+      const auto last = csr.cols.begin() + csr.row_ptr[j + 1];
+      const auto it = std::lower_bound(first, last, i);
+      const T a_ji = it != last && *it == i ? csr.values[it - csr.cols.begin()] : T{0};
+      if (std::abs(csr.values[k] - Dune::conjugateComplex(a_ji)) > tolerance * std::max(row_max[i], row_max[j])) return false;
+    }
+  return true;
 }
 
 /** Creates a local matrix with the given pattern for a matrix derived from `like`, e.g. a subdomain matrix.
