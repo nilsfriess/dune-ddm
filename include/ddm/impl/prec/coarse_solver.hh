@@ -275,7 +275,8 @@ void register_coarse_solver(std::string name, typename CoarseSolverRegistry<T>::
 }
 
 /** Creates the solver for the coarse problem with the rows `rows` of A_0, of the type `config["type"]`: `rank0` (the
- *  default) for Rank0CoarseSolver. Collective.
+ *  default) for Rank0CoarseSolver, `petsc` for PetscCoarseSolver (only if dune-ddm was built with PETSc, and only for
+ *  `T = PetscScalar`). Collective.
  *
  *  @param config the subtree `coarse` of TwoLevelSchwarzPrec
  *  @param comm   the communicator of the ranks that hold rows

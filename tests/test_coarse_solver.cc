@@ -20,6 +20,10 @@
 #include <string>
 #include <vector>
 
+#if DUNE_DDM_HAVE_PETSC
+#include "ddm/petsc.hh"
+#endif
+
 namespace {
 using namespace ddm;
 using namespace ddm::test;
@@ -109,7 +113,26 @@ TestSuite test_solve(const std::string& name, const std::map<std::string, std::s
 int main(int argc, char** argv)
 {
   Dune::MPIHelper::instance(argc, argv);
+#if DUNE_DDM_HAVE_PETSC
+  if (PetscInitialize(&argc, &argv, nullptr, nullptr) != PETSC_SUCCESS) return 1;
+#endif
+
+  int size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
   TestSuite t;
   t.subTest(test_solve("rank0", {}));
+#if DUNE_DDM_HAVE_PETSC
+#ifdef PETSC_HAVE_MUMPS
+  constexpr bool parallel_lu = true;
+#else
+  constexpr bool parallel_lu = false;
+#endif
+  if (parallel_lu || size == 1) t.subTest(test_solve("petsc default", {{"type", "petsc"}})); // LU of a parallel matrix needs MUMPS
+  t.subTest(test_solve("petsc telescope", {{"type", "petsc"}, {"petsc.pc_type", "telescope"}, {"petsc.pc_telescope_reduction_factor", std::to_string(size)}, {"petsc.telescope_pc_type", "lu"}}));
+  t.subTest(test_solve("petsc gmres", {{"type", "petsc"}, {"petsc.ksp_type", "gmres"}, {"petsc.ksp_rtol", "1e-12"}, {"petsc.pc_type", "jacobi"}}));
+
+  // The solvers are destroyed by now, PETSc objects must not outlive PetscFinalize()
+  if (PetscFinalize() != PETSC_SUCCESS) return 1;
+#endif
   return t.exit();
 }

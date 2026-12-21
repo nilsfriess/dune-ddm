@@ -9,6 +9,7 @@
 #include "ddm/impl/prec/noneprec.hh"
 #include "ddm/impl/prec/pardiso.hh"
 #ifdef DUNE_DDM_HAVE_PETSC
+#include "ddm/impl/prec/coarse_solver_petsc.hh"
 #include "ddm/impl/prec/petsc.hh"
 #endif
 #include "ddm/impl/prec/schwarz.hh"
@@ -68,6 +69,12 @@ void register_all()
   // Register coarse solvers
   register_coarse_solver<T>("rank0",
                             [](const Dune::ParameterTree& config, MPI_Comm comm, const CoarseRows<T>& rows, const Mat<T>& A) { return std::make_unique<Rank0CoarseSolver<T>>(config, comm, rows, A); });
+#ifdef DUNE_DDM_HAVE_PETSC
+  if constexpr (std::is_same_v<T, PetscScalar>)
+    register_coarse_solver<T>("petsc", [](const Dune::ParameterTree& config, MPI_Comm comm, const CoarseRows<T>& rows, const Mat<T>& A) {
+      return std::make_unique<PetscCoarseSolver<T>>(config, comm, rows, A.hermitian());
+    });
+#endif
 
   // Register solvers
   register_solver<T>(

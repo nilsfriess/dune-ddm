@@ -275,12 +275,12 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
  *  extended by zero, and A_0 = R_0 A R_0^T is the coarse matrix (see detail::coarse_matrix_rows()).
  *
  *  Every rank computes the rows of A_0 of its basis vectors. A CoarseSolver solves the coarse problem with them (see
- *  create_coarse_solver()), e.g. on rank 0 after gathering them there. Not
+ *  create_coarse_solver()): on rank 0 after gathering them there, or with PETSc on the rows where they are. Not
  *  registered: the coarse space has to be built by someone else (e.g. a two-level preconditioner).
  *
  *  @config the subtree `coarse` of TwoLevelSchwarzPrec
- *  - `type`:         the solver of the coarse problem (default rank0, see create_coarse_solver()), and the keys of
- *                    that solver (Rank0CoarseSolver)
+ *  - `type`:         rank0 | petsc, the solver of the coarse problem (default rank0, see create_coarse_solver()), and
+ *                    the keys of that solver (Rank0CoarseSolver, PetscCoarseSolver)
  *  - `save_vectors`: number of basis vectors of the debug rank that are passed to the debug vector sink (see
  *                    debug::VecSink, default -1: none)
  *
