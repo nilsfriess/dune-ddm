@@ -4,6 +4,7 @@
 #include "ddm/coarse_space.hh"
 #include "ddm/communication.hh"
 #include "ddm/debug/vec_sink.hh"
+#include "ddm/impl/prec/coarse_solver.hh"
 #include "ddm/index.hh"
 #include "ddm/mat/local_mat.hh"
 #include "ddm/mat/mat.hh"
@@ -31,18 +32,6 @@
 namespace ddm {
 
 namespace detail {
-// The rows of the coarse matrix that belong to the basis vectors of one rank. They come in row blocks, one per block of
-// the coarse space and in the same order: row block b has one row per vector of block b.
-template <class T>
-struct CoarseRows {
-  struct RowBlock {
-    std::vector<Index> cols;             ///< global number of each column of values, increasing
-    std::shared_ptr<MultiVec<T>> values; ///< the entries, values->cols() == cols.size()
-  };
-
-  std::vector<RowBlock> blocks; ///< one per block of the coarse space
-};
-
 // Tags for the messages of neighbour_basis(), distinct from the ones the exchanges of a Communication use
 inline constexpr int neighbour_info_tag = 110;
 inline constexpr int neighbour_data_tag = 111;
@@ -213,8 +202,9 @@ NeighbourBasis<T> neighbour_basis(const CoarseSpace<T>& cs)
  *  matrix on the indices of block j, because W_j vanishes on the outermost layer of its indices: only the rows of A_j
  *  on that layer miss columns of A, and W_j^H removes exactly these rows. The result is only correct for such a basis.
  *
- *  The coarse basis vectors are numbered globally rank by rank, and within a rank block by block. Row block j holds
- *  the rows of the vectors of block j; values is dense, and cols[c] is the global number of its column c.
+ *  The coarse basis vectors are numbered globally rank by rank, and within a rank block by block, so our rows are
+ *  the numbers of our basis vectors. Row block j holds the rows of the vectors of block j; values is dense, and cols[c]
+ *  is the global number of its column c.
  */
 template <class T>
 CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> A_blocks, const CoarseSpace<T>& cs)
@@ -240,6 +230,8 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
   };
 
   CoarseRows<T> rows;
+  rows.first_row = neighbours.global_offset;
+  rows.n_rows = cs.size();
   for (std::size_t j = 0; j < cs.blocks.size(); ++j) {
     const auto& W = *cs.blocks[j].vectors;
     const auto& A_j = A_blocks[j]->local();
@@ -282,13 +274,13 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
 /** Coarse correction z = R_0^T A_0^{-1} R_0 r, where R_0^T contains the coarse basis vectors of all subdomains,
  *  extended by zero, and A_0 = R_0 A R_0^T is the coarse matrix (see detail::coarse_matrix_rows()).
  *
- *  The coarse matrix is gathered on rank 0 and the coarse problem is solved there with a sequential solver. Not
+ *  Every rank computes the rows of A_0 of its basis vectors. A CoarseSolver solves the coarse problem with them (see
+ *  create_coarse_solver()), e.g. on rank 0 after gathering them there. Not
  *  registered: the coarse space has to be built by someone else (e.g. a two-level preconditioner).
  *
  *  @config the subtree `coarse` of TwoLevelSchwarzPrec
- *  - `mat`:          config of the coarse matrix (see create_local_mat_like(), default: the type of A's local matrix)
- *  - `solver`:       config of the solver for the coarse problem (see create_subproblem_solver(), default: exact solve)
- *  - `prec`:         config of the preconditioner of that solver (see create_subproblem_solver())
+ *  - `type`:         the solver of the coarse problem (default rank0, see create_coarse_solver()), and the keys of
+ *                    that solver (Rank0CoarseSolver)
  *  - `save_vectors`: number of basis vectors of the debug rank that are passed to the debug vector sink (see
  *                    debug::VecSink, default -1: none)
  *
@@ -297,8 +289,7 @@ CoarseRows<T> coarse_matrix_rows(std::span<const std::shared_ptr<const Mat<T>>> 
 template <class T>
 class CoarseCorrection final : public Prec<T> {
 public:
-  /** Builds the coarse matrix of the coarse space `cs`, gathers it on rank 0 and sets up the coarse solver there.
-   *  Collective.
+  /** Builds our rows of the coarse matrix of the coarse space `cs` and sets up the coarse solver with them. Collective.
    *
    *  `A_blocks[b]` is the restriction of `A` to the indices of block `b` of the coarse space (with a single block, to
    *  the whole overlapping index set), e.g. the matrix of a local subdomain. They are only used in the constructor.
@@ -307,8 +298,6 @@ public:
       : Prec<T>(std::move(A))
       , cs_(std::move(cs))
       , apply_event_(Logger::get().registerOrGetEvent("Coarse correction", "apply"))
-      , coarse_solve_event_(Logger::get().registerOrGetEvent("Coarse correction", "coarse solve"))
-      , factorize_event_(Logger::get().registerOrGetEvent("Coarse correction", "factorize"))
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Coarse correction", "setup")};
     DDM_CHECK(cs_->overlap->n_original == this->mat()->rows(), "coarse correction: the coarse space was built for {} indices, but the matrix has {} rows", cs_->overlap->n_original,
@@ -335,7 +324,7 @@ public:
       }
     }
 
-    setup_coarse_problem(config, detail::coarse_matrix_rows(A_blocks, *cs_));
+    coarse_solver_ = create_coarse_solver<T>(config, cs_->overlap->comm->communication_pattern().communicator(), detail::coarse_matrix_rows(A_blocks, *cs_), *this->mat());
 
     // Visualise the basis vectors of the debug rank if the user has installed a vector sink. Every vector takes a
     // reduction over all ranks, so all ranks loop over the number of vectors of the debug rank
@@ -372,16 +361,7 @@ private:
   {
     Logger::ScopedLog sl{apply_event_};
     restrict_to_coarse(r);
-
-    // Solve the coarse problem on rank 0 and hand everyone its part of the solution
-    gather_coarse_defect();
-    if (rank_ == 0) {
-      Logger::ScopedLog sl_solve{coarse_solve_event_};
-      *x0_ = T{0};
-      solver_->solve(*d0_, *x0_);
-    }
-    scatter_coarse_solution();
-
+    coarse_solver_->solve(*c_);
     prolongate(z);
   }
 
@@ -430,157 +410,14 @@ private:
 
   void do_info() const override
   {
-    logger::info("Coarse correction, solved on rank 0");
-    if (!solver_) return; // the coarse problem only exists on rank 0
-
+    logger::info("Coarse correction");
     logger::increase_indent();
-    logger::info("Coarse problem size: {}", d0_->size());
-    logger::info("Coarse solver info");
-    logger::increase_indent();
-    solver_->info();
+    coarse_solver_->info();
     logger::decrease_indent();
-    logger::decrease_indent();
-  }
-
-  // Gathers the coarse matrix on rank 0 and sets up the coarse solver there. Collective
-  void setup_coarse_problem(const Dune::ParameterTree& config, const detail::CoarseRows<T>& rows)
-  {
-    MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
-    MPI_Comm_rank(mpi_comm, &rank_);
-    int size{};
-    MPI_Comm_size(mpi_comm, &size);
-
-    // Our rows come in row blocks (see detail::coarse_matrix_rows()). Every rank sends the number of its rows, the shape
-    // (rows and columns) of every row block, the columns of all row blocks, and their values (column by column, one row
-    // block after the other). The rows are numbered rank by rank, so the row counts also give the position of every
-    // rank's part of the coarse vectors.
-    // TODO(20261126-093234): Avoid the host views
-    std::vector<Index> shapes;
-    std::vector<Index> cols;
-    std::vector<T> values;
-    Index n_rows = 0;
-    for (const auto& row_block : rows.blocks) {
-      shapes.push_back(row_block.values->rows());
-      shapes.push_back(row_block.values->cols());
-      n_rows += row_block.values->rows();
-      cols.insert(cols.end(), row_block.cols.begin(), row_block.cols.end());
-      const auto view = row_block.values->host_view(read);
-      values.insert(values.end(), view.data(), view.data() + view.size());
-    }
-
-    const Index sizes[4] = {n_rows, static_cast<Index>(shapes.size()), static_cast<Index>(cols.size()), static_cast<Index>(values.size())};
-    std::vector<Index> all_sizes(rank_ == 0 ? 4 * size : 0);
-    MPI_Gather(sizes, 4, Dune::MPITraits<Index>::getType(), all_sizes.data(), 4, Dune::MPITraits<Index>::getType(), 0, mpi_comm);
-
-    // counts[k][p] and displs[k][p] for the shapes (k = 0), columns (1) and values (2) of rank p
-    std::vector<int> counts[3];
-    std::vector<int> displs[3];
-    if (rank_ == 0) {
-      row_counts_.assign(size, 0);
-      row_displs_.assign(size, 0);
-      for (int k = 0; k < 3; ++k) {
-        counts[k].assign(size, 0);
-        displs[k].assign(size, 0);
-      }
-      for (int p = 0; p < size; ++p) {
-        row_counts_[p] = static_cast<int>(all_sizes[4 * p]);
-        for (int k = 0; k < 3; ++k) counts[k][p] = static_cast<int>(all_sizes[4 * p + 1 + k]);
-        if (p > 0) {
-          row_displs_[p] = row_displs_[p - 1] + row_counts_[p - 1];
-          for (int k = 0; k < 3; ++k) displs[k][p] = displs[k][p - 1] + counts[k][p - 1];
-        }
-      }
-    }
-
-    const auto gather = [&]<class U>(const std::vector<U>& local, int k) {
-      std::vector<U> all(rank_ == 0 ? displs[k].back() + counts[k].back() : 0);
-      MPI_Gatherv(local.data(), static_cast<int>(local.size()), Dune::MPITraits<U>::getType(), all.data(), counts[k].data(), displs[k].data(), Dune::MPITraits<U>::getType(), 0, mpi_comm);
-      return all;
-    };
-    const auto all_shapes = gather(shapes, 0);
-    const auto all_cols = gather(cols, 1);
-    const auto all_values = gather(values, 2);
-
-    if (rank_ != 0) return;
-
-    // Calls f(rows, cols, values) for every row block of every rank, with the global numbers of its rows and columns
-    // and its values column by column
-    const auto for_each_row_block = [&](auto&& f) {
-      std::vector<Index> block_rows;
-      for (int p = 0; p < size; ++p) {
-        Index row = row_displs_[p];
-        const Index* col = all_cols.data() + displs[1][p];
-        const T* value = all_values.data() + displs[2][p];
-        for (int b = 0; b < counts[0][p] / 2; ++b) {
-          const Index r = all_shapes[displs[0][p] + 2 * b];
-          const Index c = all_shapes[displs[0][p] + 2 * b + 1];
-          block_rows.resize(r);
-          std::iota(block_rows.begin(), block_rows.end(), row);
-          f(std::span<const Index>(block_rows), std::span<const Index>(col, c), std::span<const T>(value, r * c));
-          row += r;
-          col += c;
-          value += r * c;
-        }
-      }
-    };
-
-    const Index n0 = row_displs_.back() + row_counts_.back();
-    Pattern pattern(n0, n0);
-    for_each_row_block([&](std::span<const Index> block_rows, std::span<const Index> block_cols, std::span<const T>) {
-      for (auto r : block_rows)
-        for (auto c : block_cols) pattern.add(r, c);
-    });
-    pattern.finalize();
-
-    // The values of a row block are stored column by column like add_values() expects it
-    auto A0_local = create_local_mat_like<T>(config.sub("mat"), pattern, this->mat()->local());
-    for_each_row_block([&](std::span<const Index> block_rows, std::span<const Index> block_cols, std::span<const T> block_values) {
-      if (!block_rows.empty() && !block_cols.empty()) A0_local->add_values(block_rows, block_cols, block_values);
-    });
-    A0_local->assemble();
-
-    auto A0 = std::make_shared<const Mat<T>>(config.sub("mat"), A0_local, nullptr);
-    Logger::get().set_stat("Coarse correction/coarse dofs", static_cast<double>(n0));
-    Logger::get().set_stat("Coarse correction/coarse nnz", static_cast<double>(pattern.nnz()));
-    Logger::ScopedLog sl{factorize_event_};
-    Logger::DiagnosticScope scope("coarse correction");
-    solver_ = create_subproblem_solver<T>(config.sub("solver"), config.sub("prec"), A0);
-    d0_.emplace(A0->create_range_vector());
-    x0_.emplace(A0->create_domain_vector());
-  }
-
-  // Collects every rank's part of R_0 r (in c_) in d0_ on rank 0. Collective
-  // TODO(20261126-093234): Avoid the host views, this is done in every apply()
-  void gather_coarse_defect()
-  {
-    MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
-    const auto c = c_->host_view(read);
-    if (rank_ == 0) {
-      auto d0 = d0_->host_view(write);
-      MPI_Gatherv(c.data(), static_cast<int>(c.size()), Dune::MPITraits<T>::getType(), d0.data(), row_counts_.data(), row_displs_.data(), Dune::MPITraits<T>::getType(), 0, mpi_comm);
-    }
-    else {
-      MPI_Gatherv(c.data(), static_cast<int>(c.size()), Dune::MPITraits<T>::getType(), nullptr, nullptr, nullptr, Dune::MPITraits<T>::getType(), 0, mpi_comm);
-    }
-  }
-
-  // Hands every rank its part of the coarse solution x0_ on rank 0, in c_. Collective
-  // TODO(20261126-093234): Avoid the host views, this is done in every apply()
-  void scatter_coarse_solution()
-  {
-    MPI_Comm mpi_comm = cs_->overlap->comm->communication_pattern().communicator();
-    auto c = c_->host_view(write);
-    if (rank_ == 0) {
-      const auto x0 = x0_->host_view(read);
-      MPI_Scatterv(x0.data(), row_counts_.data(), row_displs_.data(), Dune::MPITraits<T>::getType(), c.data(), static_cast<int>(c.size()), Dune::MPITraits<T>::getType(), 0, mpi_comm);
-    }
-    else {
-      MPI_Scatterv(nullptr, nullptr, nullptr, Dune::MPITraits<T>::getType(), c.data(), static_cast<int>(c.size()), Dune::MPITraits<T>::getType(), 0, mpi_comm);
-    }
   }
 
   std::shared_ptr<const CoarseSpace<T>> cs_;
-  int rank_{};
+  std::unique_ptr<CoarseSolver<T>> coarse_solver_;
 
   std::optional<Vec<T>> d_; ///< defect on the overlapping index set
   std::optional<Vec<T>> x_; ///< correction on the overlapping index set
@@ -595,15 +432,6 @@ private:
   };
   std::vector<BlockBuffers> buffers_;
 
-  // Only on rank 0
-  std::vector<int> row_counts_;       ///< number of coarse rows (= basis vectors) of every rank
-  std::vector<int> row_displs_;       ///< global number of the first coarse row of every rank
-  std::shared_ptr<Solver<T>> solver_; ///< solver for the coarse problem
-  std::optional<Vec<T>> d0_;          ///< coarse defect
-  std::optional<Vec<T>> x0_;          ///< coarse solution
-
   Logger::Event* apply_event_;
-  Logger::Event* coarse_solve_event_; ///< only used on rank 0
-  Logger::Event* factorize_event_;    ///< only used on rank 0
 };
 } // namespace ddm

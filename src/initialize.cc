@@ -65,6 +65,10 @@ void register_all()
   register_prec<T>("schwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<SchwarzPrec<T>>(config, std::move(A)); });
   register_prec<T>("tlschwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<TwoLevelSchwarzPrec<T>>(config, std::move(A)); });
 
+  // Register coarse solvers
+  register_coarse_solver<T>("rank0",
+                            [](const Dune::ParameterTree& config, MPI_Comm comm, const CoarseRows<T>& rows, const Mat<T>& A) { return std::make_unique<Rank0CoarseSolver<T>>(config, comm, rows, A); });
+
   // Register solvers
   register_solver<T>(
       "gmres", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) { return std::make_shared<GMResSolver<T>>(config, std::move(A), std::move(P)); });
@@ -106,7 +110,7 @@ void register_events()
 #endif
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("ILU", event);
   for (const auto* event : {"coarse space", "apply"}) logger.registerOrGetEvent("Two-level Schwarz", event);
-  for (const auto* event : {"setup", "apply", "coarse solve"}) logger.registerOrGetEvent("Coarse correction", event);
+  for (const auto* event : {"setup", "apply", "coarse solve", "gather", "assemble", "factorize"}) logger.registerOrGetEvent("Coarse correction", event);
   for (const auto* event : {"exchange", "matrix"}) logger.registerOrGetEvent("Neumann", event);
   for (const auto* event : {"solve"}) logger.registerOrGetEvent("Eigensolver", event);
   for (const auto* event : {"operator", "orthonormalize", "restart"}) logger.registerOrGetEvent("Lanczos", event);
