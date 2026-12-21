@@ -185,7 +185,7 @@ inline std::string_view to_string(Spectra::CompInfo info)
  *
  *  @config `type = spectra` (the default), in addition to the keys of all eigensolvers (see Eigensolver)
  *  - `solver`, `prec`: config of the solver for A - sigma B, see create_subproblem_solver() (default: exact solve,
- *                      with CHOLMOD if A and B are declared Hermitian, see Eigensolver::make_shift_invert())
+ *                      with Cholesky if A and B are declared Hermitian, see Eigensolver::make_shift_invert())
  *
  *  @ingroup eigensolvers
  */

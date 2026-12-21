@@ -41,9 +41,12 @@ The @ref config "configuration reference" lists the keys of every class.
 | `prec`                          | `none`      | NonePrec (default)                                                             |
 |                                 | `jacobi`    | JacobiPrec                                                                     |
 |                                 | `ilu`       | IstlILUPrec                                                                    |
-|                                 | `lu`        | the LU factorisation of the backend: UMFPACKPrec, or StrumpackPrec for `float` if available |
+|                                 | `lu`        | the default LU factorisation, see set_default_direct_solver()                  |
+|                                 | `cholesky`  | the default Cholesky factorisation, see set_default_direct_solver()            |
 |                                 | `umfpack`   | UMFPACKPrec                                                                    |
-|                                 | `pardiso`   | PardisoPrec, if dune-ddm was built with MKL                                    |
+|                                 | `cholmod`   | CholmodPrec                                                                    |
+|                                 | `pardiso`   | PardisoLU, if dune-ddm was built with MKL                                      |
+|                                 | `pardiso_cholesky` | PardisoCholesky, if dune-ddm was built with MKL                         |
 |                                 | `strumpack` | StrumpackPrec, if dune-ddm was built with STRUMPACK                            |
 |                                 | `schwarz`   | SchwarzPrec                                                                    |
 |                                 | `tlschwarz` | TwoLevelSchwarzPrec                                                            |
@@ -57,6 +60,7 @@ The coarse space is not chosen by a `type` key but by `coarse_space_type` in the
 
 The solvers of subproblems (`fine.subdomain_solver`, `coarse.solver`, the shifted solves of the eigensolvers) are made
 with create_subproblem_solver(). Unlike the top-level `solver`, their type defaults to `direct` with the
-preconditioner `lu`, an exact solve.
+preconditioner `cholesky` for matrices that are declared Hermitian and `lu` for the others, an exact solve. The examples
+choose the package behind both with the option `default_direct_solver`, e.g. `pardiso`.
 */
 } // namespace ddm

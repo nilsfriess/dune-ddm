@@ -9,6 +9,7 @@
 #include "ddm/registry.hh"
 #include "ddm/vec/vec.hh"
 
+#include <dune/common/exceptions.hh>
 #include <dune/common/parametertree.hh>
 #include <memory>
 #include <string>
@@ -272,8 +273,13 @@ std::shared_ptr<Solver<T>> create_solver(const Dune::ParameterTree& config, std:
 /** Creates the solver for a subproblem (a subdomain or coarse problem) from the config of the solver and of its
  *  preconditioner.
  *
- *  Unlike create_solver(), the default is an exact solve with the LU decomposition of the backend of `A`: the solver
- *  type defaults to `direct` and, if the solver is `direct`, the preconditioner type to `lu`.
+ *  Unlike create_solver(), the default is an exact solve: the solver type defaults to `direct`. If the solver is
+ *  `direct`, the preconditioner type defaults to
+ *  - `cholesky` if `A` is declared Hermitian (see Mat::set_hermitian()). If that fails, e.g. because `A` is not
+ *    positive definite, this logs a warning and uses `lu`
+ *  - `lu` otherwise
+ *
+ *  set_default_direct_solver() chooses the package behind both types.
  *
  *  @ingroup solvers
  */
@@ -284,7 +290,19 @@ std::shared_ptr<Solver<T>> create_subproblem_solver(const Dune::ParameterTree& s
   if (!solver.hasKey("type")) solver["type"] = "direct";
 
   auto prec = prec_config;
-  if (!prec.hasKey("type") && solver["type"] == "direct") prec["type"] = "lu";
+  if (!prec.hasKey("type") && solver["type"] == "direct") {
+    DDM_CHECK(A != nullptr, "solver: matrix is nullptr");
+    if (A->hermitian()) {
+      prec["type"] = "cholesky";
+      try {
+        return create_solver<T>(solver, A, create_prec<T>(prec, A));
+      }
+      catch (const Dune::Exception& e) {
+        logger::warn_all("subproblem solver: the Cholesky factorization of a matrix of size {} failed, using LU instead (set the preconditioner type to lu to skip Cholesky): {}", A->rows(), e.what());
+      }
+    }
+    prec["type"] = "lu";
+  }
 
   auto P = create_prec<T>(prec, A);
   return create_solver<T>(solver, std::move(A), std::move(P));

@@ -68,6 +68,7 @@ void extend_from_ring(const Dune::ParameterTree& config, std::span<const RingLay
 
   auto A_ext = submatrix(A_ovlp, region);
   A_ext->zero_rows(boundary);
+  A_ext->set_hermitian(false); // only the rows are zeroed
   auto A_ext_mat = std::make_shared<const Mat<T>>(Dune::ParameterTree{}, std::move(A_ext), nullptr);
   auto solver = create_subproblem_solver<T>(config.sub("extension_solver"), config.sub("extension_prec"), A_ext_mat);
   const HarmonicSpace<T> space(std::move(A_ext_mat), std::move(boundary), std::move(region_dirichlet), std::move(solver));
@@ -185,6 +186,7 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
 
       auto A_ring = submatrix(A_sub->local(), ring);
       A_ring->zero_rows(boundary);
+      A_ring->set_hermitian(false); // only the rows are zeroed
       auto A_ring_mat = std::make_shared<const Mat<T>>(Dune::ParameterTree{}, std::move(A_ring), nullptr);
 
       std::shared_ptr<Solver<T>> ring_solver;

@@ -207,6 +207,9 @@ private:
     {
       cholmod_l_start(&common);
       common.print = 0; // the checks of CholmodPrec report the errors
+      // L L^H for all matrices. By default, CHOLMOD computes L D L^H without pivoting for very sparse ones, which does not
+      // report matrices that are not positive definite
+      common.final_ll = 1;
     }
     State(const State&) = delete;
     State& operator=(const State&) = delete;

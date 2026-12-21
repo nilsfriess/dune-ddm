@@ -25,13 +25,10 @@
 #include <vector>
 
 namespace ddm {
-/** Sparse direct solver PARDISO from Intel MKL. Sequential matrices only. MKL is linked without threading (see
- *  DuneDdmMacros.cmake), so PARDISO runs on one thread.
+/** Base class of the factorizations of PARDISO from Intel MKL, PardisoLU and PardisoCholesky. Sequential matrices only.
+ *  MKL is linked without threading (see DuneDdmMacros.cmake), so PARDISO runs on one thread.
  *
- *  @config `type = pardiso`
- *  - `mtype`:    PARDISO's matrix type (default: 11 for real, 13 for complex T, i.e. nonsymmetric). For the symmetric
- *                and Hermitian types (2, -2, 4, -4, 6), PARDISO is only given the upper triangle of the matrix, which
- *                still has to store all entries.
+ *  @config `type = pardiso` and `type = pardiso_cholesky`
  *  - `msglvl`:   1 prints PARDISO's statistics
  *  - `iparm<i>`: sets iparm[i] for 1 <= i < 64 (0-based, as in MKL's C documentation), overriding the defaults of this
  *                class. Values that PARDISO does not accept are not caught. As for UMFPACK and STRUMPACK, there is no
@@ -43,25 +40,28 @@ namespace ddm {
  *  @ingroup lu
  */
 template <class T>
-class PardisoPrec final : public Prec<T> {
+class PardisoPrec : public Prec<T> {
+public:
+  ~PardisoPrec() override
+  {
+    release();
+  }
+
+protected:
   static constexpr bool is_complex = !std::is_floating_point_v<T>;
 
-public:
-  PardisoPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
+  /// Factorizes `A` with PARDISO's matrix type `mtype`
+  PardisoPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, MKL_INT mtype)
       : Prec<T>(std::move(A))
       , factorize_event_(Logger::get().registerOrGetEvent("PARDISO", "factorize"))
       , solve_event_(Logger::get().registerOrGetEvent("PARDISO", "solve"))
       , solve_multi_event_(Logger::get().registerOrGetEvent("PARDISO", "solve_multi"))
+      , mtype_(mtype)
   {
     // TODO(20261126-093233): It should be possible to mark a preconditioner or solver as "sequential" on a higher level
     DDM_CHECK(this->mat()->sequential(), "PARDISO is a sequential solver");
     read_options(config);
-    do_update();
-  }
-
-  ~PardisoPrec() override
-  {
-    release();
+    PardisoPrec::do_update();
   }
 
 private:
@@ -81,14 +81,14 @@ private:
   void do_apply_transposed(Vec<T>& z, const Vec<T>& r) override
   {
     Logger::ScopedLog sl{solve_event_};
-    solve(transposed_system, 1, as_istl(r).data().data(), as_istl(z).data().data());
+    solve(transposed_system(), 1, as_istl(r).data().data(), as_istl(z).data().data());
   }
 
   void do_apply_transposed_multi(MultiVec<T>& Z, const MultiVec<T>& R) override
   {
     Logger::ScopedLog sl{solve_multi_event_};
     if (R.cols() == 0) return;
-    solve(transposed_system, R.cols(), as_istl(R).data().data(), as_istl(Z).data().data());
+    solve(transposed_system(), R.cols(), as_istl(R).data().data(), as_istl(Z).data().data());
   }
 
   /// Factorizes the matrix. The first call also analyses it, later ones reuse the analysis.
@@ -142,7 +142,6 @@ private:
 
   void read_options(const Dune::ParameterTree& config)
   {
-    mtype_ = config.get<MKL_INT>("mtype", is_complex ? 13 : 11);
     const bool complex_mtype = mtype_ == 3 || mtype_ == 4 || mtype_ == -4 || mtype_ == 6 || mtype_ == 13;
     DDM_CHECK(complex_mtype == is_complex, "PARDISO: mtype {} is for {} matrices", mtype_, complex_mtype ? "complex" : "real");
     msglvl_ = config.get<MKL_INT>("msglvl", 0);
@@ -198,7 +197,7 @@ private:
     }
   }
 
-  // Solves with nrhs right-hand sides, stored one after the other in b, for x. system is 0 for A and transposed_system
+  // Solves with nrhs right-hand sides, stored one after the other in b, for x. system is 0 for A and transposed_system()
   // for A^T/A^H.
   void solve(MKL_INT system, Index nrhs, const T* b, T* x)
   {
@@ -229,7 +228,12 @@ private:
     analysed_ = false;
   }
 
-  static constexpr MKL_INT transposed_system = is_complex ? 1 : 2; // A^H for complex T, A^T otherwise
+  // The value of iparm[11] for A^H for complex T, A^T otherwise. 0 for the types for which this is A itself
+  MKL_INT transposed_system() const
+  {
+    if (mtype_ == 2 || mtype_ == -2 || mtype_ == 4 || mtype_ == -4) return 0;
+    return is_complex ? 1 : 2;
+  }
 
   Logger::Event* factorize_event_;
   Logger::Event* solve_event_;
@@ -246,6 +250,54 @@ private:
   MKL_INT mtype_ = 0;
   MKL_INT msglvl_ = 0;
   bool analysed_ = false;
+};
+
+/** The LU factorization of PARDISO, see PardisoPrec for its other options.
+ *
+ *  @config `type = pardiso`
+ *  - `mtype`: PARDISO's matrix type (default: 11 for real, 13 for complex T, i.e. nonsymmetric). For the symmetric and
+ *             Hermitian types (2, -2, 4, -4, 6), PARDISO is only given the upper triangle of the matrix, which still has
+ *             to store all entries, and computes a symmetric factorization instead, e.g. LDL^T for -2.
+ *
+ *  @ingroup lu
+ */
+template <class T>
+class PardisoLU final : public PardisoPrec<T> {
+public:
+  PardisoLU(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
+      : PardisoPrec<T>(config, std::move(A), config.get<MKL_INT>("mtype", PardisoPrec<T>::is_complex ? 13 : 11))
+  {
+  }
+};
+
+/** The Cholesky factorization of PARDISO, for Hermitian (symmetric) positive definite matrices, see PardisoPrec for its
+ *  options.
+ *
+ *  The matrix must be declared Hermitian (see Mat::set_hermitian()), since PARDISO reads only its upper triangle. The
+ *  constructor throws if it is not declared Hermitian or not positive definite, or if the option `mtype` of PardisoLU is
+ *  set.
+ *
+ *  @config `type = pardiso_cholesky`
+ *
+ *  @ingroup lu
+ */
+template <class T>
+class PardisoCholesky final : public PardisoPrec<T> {
+public:
+  PardisoCholesky(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
+      : PardisoPrec<T>(config, checked(config, std::move(A)), PardisoPrec<T>::is_complex ? 4 : 2)
+  {
+  }
+
+private:
+  // Returns A. Called before the base class factorizes it
+  static std::shared_ptr<const Mat<T>> checked(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
+  {
+    DDM_CHECK(A != nullptr, "PARDISO: matrix is nullptr");
+    DDM_CHECK(A->hermitian(), "PARDISO: the matrix must be declared Hermitian (symmetric) for a Cholesky factorization, see Mat::set_hermitian()");
+    DDM_CHECK(!config.hasKey("mtype"), "PARDISO: the Cholesky factorization has a fixed mtype, set the type to pardiso to choose one");
+    return A;
+  }
 };
 } // namespace ddm
 

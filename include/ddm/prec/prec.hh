@@ -181,6 +181,29 @@ void register_prec(std::string name, BackendId backend, typename PrecRegistry<T>
   PrecRegistry<T>::instance().add(std::move(name), backend, std::move(factory));
 }
 
+/** Sets the package of the preconditioner types `lu` and `cholesky`, the exact solvers of all subproblems whose
+ *  preconditioner type is not configured (see create_subproblem_solver()).
+ *
+ *  | `package`   | `lu`                                  | `cholesky`      |
+ *  |-------------|---------------------------------------|-----------------|
+ *  | empty       | UMFPACKPrec (float: STRUMPACK if found) | CholmodPrec   |
+ *  | `umfpack`   | UMFPACKPrec                           | default         |
+ *  | `strumpack` | StrumpackPrec                         | default         |
+ *  | `cholmod`   | default                               | CholmodPrec     |
+ *  | `pardiso`   | PardisoLU                             | PardisoCholesky |
+ *
+ *  Throws if the package is unknown or dune-ddm was built without it. The factorizations get the config of the `lu` or
+ *  `cholesky` they stand for. Not thread-safe: set it before creating preconditioners, e.g. with the option
+ *  `default_direct_solver` of the examples.
+ *
+ *  @ingroup lu
+ */
+void set_default_direct_solver(std::string package);
+
+/// The package set with set_default_direct_solver(), empty if none was set
+/// @ingroup lu
+const std::string& default_direct_solver();
+
 /** Creates the preconditioner of type `config["type"]` for the matrix `A`.
  *
  *  The type defaults to `none`, i.e. no preconditioning. The preconditioner reads its own options from `config`. If a

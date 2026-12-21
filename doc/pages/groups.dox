@@ -38,9 +38,9 @@ namespace ddm {
 
 /** @defgroup lu Sparse direct solvers
  *  @ingroup precs
- *  @brief Exact LU factorisations as preconditioners, e.g. for the subdomain and coarse problems.
+ *  @brief Exact LU and Cholesky factorisations as preconditioners, e.g. for the subdomain and coarse problems.
  *
- *  `type = lu` selects the default LU factorisation of the backend, see create_subproblem_solver().
+ *  `type = lu` and `type = cholesky` select the default factorisations, see set_default_direct_solver().
  */
 
 /** @defgroup coarse_spaces Coarse spaces

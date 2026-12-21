@@ -324,7 +324,8 @@ std::shared_ptr<MultiVec<T>> solve_harmonic_gevp_two_sided(const Dune::Parameter
  * factorised, only its size is used. B_ring should vanish on the boundary of H, like B.
  *
  * Config: as solve_harmonic_gevp(), and
- * - ring_solver: config of the solver for A_ring - sigma B_ring (see create_subproblem_solver(), default: exact solve)
+ * - ring_solver: config of the solver for A_ring - sigma B_ring (see create_subproblem_solver(), default: exact solve, with
+ *                Cholesky if A_ring and B_ring are declared Hermitian)
  * - ring_prec:   config of the preconditioner of that solver (see create_subproblem_solver())
  *
  * TODO: A_ring is singular for floating subdomains. With a negative shift, A_ring - sigma B_ring is positive definite if

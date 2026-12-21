@@ -25,10 +25,18 @@
 #include <dune/common/parametertree.hh>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <type_traits>
+#include <utility>
 
 namespace ddm {
 namespace {
+std::string& default_package()
+{
+  static std::string package;
+  return package;
+}
+
 template <class T>
 void register_all()
 {
@@ -53,15 +61,27 @@ void register_all()
     register_prec<T>("petsc", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PetscPrec<T>>(config, std::move(A)); });
 #endif
 #ifdef DUNE_DDM_HAVE_MKL_PARDISO
-  register_prec<T>("pardiso", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PardisoPrec<T>>(config, std::move(A)); });
+  register_prec<T>("pardiso", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PardisoLU<T>>(config, std::move(A)); });
+  register_prec<T>("pardiso_cholesky", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PardisoCholesky<T>>(config, std::move(A)); });
 #endif
-  // The LU decomposition of each backend, the default for exact solves of subproblems (see create_subproblem_solver()).
-  // UMFPACK has no float, so float uses STRUMPACK if it is available
+  // The default LU and Cholesky factorizations of each backend, for exact solves of subproblems (see
+  // create_subproblem_solver() and set_default_direct_solver())
   register_prec<T>("lu", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) -> std::shared_ptr<Prec<T>> {
+    [[maybe_unused]] const auto& package = default_direct_solver();
+#ifdef DUNE_DDM_HAVE_MKL_PARDISO
+    if (package == "pardiso") return std::make_shared<PardisoLU<T>>(config, std::move(A));
+#endif
 #ifdef DUNE_DDM_HAVE_STRUMPACK
-    if constexpr (std::is_same_v<T, float>) return std::make_shared<StrumpackPrec<T>>(config, std::move(A));
+    // UMFPACK has no float
+    if (package == "strumpack" || (std::is_same_v<T, float> && package != "umfpack")) return std::make_shared<StrumpackPrec<T>>(config, std::move(A));
 #endif
     return std::make_shared<UMFPACKPrec<T>>(config, std::move(A));
+  });
+  register_prec<T>("cholesky", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) -> std::shared_ptr<Prec<T>> {
+#ifdef DUNE_DDM_HAVE_MKL_PARDISO
+    if (default_direct_solver() == "pardiso") return std::make_shared<PardisoCholesky<T>>(config, std::move(A));
+#endif
+    return std::make_shared<CholmodPrec<T>>(config, std::move(A));
   });
   register_prec<T>("schwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<SchwarzPrec<T>>(config, std::move(A)); });
   register_prec<T>("tlschwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<TwoLevelSchwarzPrec<T>>(config, std::move(A)); });
@@ -125,6 +145,24 @@ void register_events()
   for (const auto* event : {"spmm", "dot"}) logger.registerOrGetEvent("Harmonic basis", event);
 }
 } // namespace
+
+void set_default_direct_solver(std::string package)
+{
+  bool available = package.empty() || package == "umfpack" || package == "cholmod";
+#ifdef DUNE_DDM_HAVE_STRUMPACK
+  available = available || package == "strumpack";
+#endif
+#ifdef DUNE_DDM_HAVE_MKL_PARDISO
+  available = available || package == "pardiso";
+#endif
+  DDM_CHECK(available, "set_default_direct_solver: `{}` is not one of umfpack, cholmod, strumpack and pardiso, or dune-ddm was built without it", package);
+  default_package() = std::move(package);
+}
+
+const std::string& default_direct_solver()
+{
+  return default_package();
+}
 
 void initialize()
 {

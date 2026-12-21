@@ -176,30 +176,16 @@ protected:
   /** Sets up `S = (A - sigma B)^{-1}`, or its replacement if one was set with set_shift_invert(), and returns it.
    *
    *  The solver for `A - sigma B` is created with create_subproblem_solver() from the subtrees `solver` and `prec` of
-   *  `config`. For an exact solve without a `prec.type`, it is the Cholesky factorization of CholmodPrec if A and B are
-   *  declared Hermitian (see LocalMat::set_hermitian()), or the default LU if CHOLMOD finds that A - sigma B is not
-   *  positive definite, e.g. for a shift inside the spectrum. Otherwise it is the default LU. The implementations call
-   *  it once per solve(), and `S` lives as long as the returned function. Timed as the event
-   *  "Eigensolver"/"factorize", which lies inside "Eigensolver"/"solve".
+   *  `config`: by default it is the Cholesky factorization if A and B are declared Hermitian (see
+   *  LocalMat::set_hermitian()). The implementations call it once per solve(), and `S` lives as long as the returned
+   *  function. Timed as the event "Eigensolver"/"factorize", which lies inside "Eigensolver"/"solve".
    */
   ShiftInvert make_shift_invert(const Dune::ParameterTree& config, typename Vec<T>::real_type sigma) const
   {
     Logger::ScopedLog sl{Logger::get().registerOrGetEvent("Eigensolver", "factorize")};
     if (shift_invert_) return shift_invert_(sigma);
     auto shifted = std::make_shared<const Mat<T>>(Dune::ParameterTree{}, add(*A_, T(-sigma), *B_), nullptr);
-    const auto solver_config = config.sub("solver");
-    std::shared_ptr<Solver<T>> solver;
-    if (shifted->hermitian() && solver_config.get<std::string>("type", "direct") == "direct" && !config.hasKey("prec.type")) {
-      auto prec_config = config.sub("prec");
-      prec_config["type"] = "cholmod";
-      try {
-        solver = create_subproblem_solver<T>(solver_config, prec_config, shifted);
-      }
-      catch (const Dune::Exception& e) {
-        logger::debug_all("eigensolver: CHOLMOD failed, using LU instead: {}", e.what());
-      }
-    }
-    if (!solver) solver = create_subproblem_solver<T>(solver_config, config.sub("prec"), std::move(shifted));
+    const std::shared_ptr<Solver<T>> solver = create_subproblem_solver<T>(config.sub("solver"), config.sub("prec"), std::move(shifted));
     return [solver](const MultiVec<T>& b, MultiVec<T>& x) {
       x.zero();
       solver->solve(b, x);

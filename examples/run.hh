@@ -7,6 +7,7 @@
 #include <ddm/check.hh>
 #include <ddm/logger.hh>
 #include <ddm/mat/mat.hh>
+#include <ddm/prec/prec.hh>
 #include <ddm/solver/solver.hh>
 #include <dune/common/parallel/mpihelper.hh>
 #include <dune/common/parametertree.hh>
@@ -35,7 +36,8 @@ namespace ddm::examples {
  *
  *    mpirun -np 4 ./ex2 -config "problem.ini geneo.ini" -grid.refine 2
  *
- *  Also applies the timing options:
+ *  Also applies the option default_direct_solver, the package of the exact solves whose type is not configured, e.g.
+ *  pardiso (see set_default_direct_solver()), and the timing options:
  *  - timing.diagnostics: detailed setup statistics and RSS snapshots, also the true residual in ex2, ex6 and ex9
  *                        (default false)
  *  - timing.barriers: barriers between the phases of a run and of the setup of the preconditioner (see
@@ -59,6 +61,7 @@ inline Dune::ParameterTree read_config(int argc, char** argv)
   Dune::ParameterTreeParser::readOptions(argc, argv, config);
 
   Logger::get().set_diagnostics(config.get("timing.diagnostics", false));
+  if (config.hasKey("default_direct_solver")) set_default_direct_solver(config["default_direct_solver"]);
   Logger::get().set_phase_barriers(config.get("timing.barriers", false));
   return config;
 }
