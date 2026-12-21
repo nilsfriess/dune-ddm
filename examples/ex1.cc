@@ -106,6 +106,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);
+  ddm::examples::check_converged(*solver);
 
   // VTK output of the displacement x0 - d
   X x = x0;
@@ -128,5 +129,5 @@ int main(int argc, char** argv)
 // Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "4 4 16"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 2 -grid.cells "4 4 16"
-// RUN: -config examples/ini/methods/geneo.ini -prec.fine.eliminate_boundary false -mat.symmetric_dirichlet true -prec.fine.subdomain_prec.type cholmod -grid.cells "4 4 16"
+// RUN: -config examples/ini/methods/geneo.ini -prec.fine.eliminate_boundary false -grid.cells "4 4 16"
 // RUN: -config examples/ini/methods/msgfem_saddle_point.ini -grid.cells "4 4 16"

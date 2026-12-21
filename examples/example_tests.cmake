@@ -8,7 +8,7 @@
 #   DDM_EXAMPLE_POSTFLAGS   MPIEXEC_POSTFLAGS
 #   DDM_EXAMPLE_SOURCE_DIR  the repository root, the run directories link to its examples/ and data/
 #   DDM_EXAMPLE_RUN_DIR     where the run directories are created
-#   DDM_EXAMPLE_FEATURES    the optional dependencies that were found, e.g. petsc
+#   DDM_EXAMPLE_FEATURES    the optional dependencies that were found, e.g. petsc, mkl and strumpack
 # and then calls ddm_add_example_tests() for every example.
 
 # ddm_add_example_tests(<program> <executable> <source>): one test per RUN line of <source> and rank count, named

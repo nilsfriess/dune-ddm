@@ -302,6 +302,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);
+  ddm::examples::check_converged(*solver);
   auto x = A->create_domain_vector();
   ddm::examples::copy(x0, x);
   x -= d;

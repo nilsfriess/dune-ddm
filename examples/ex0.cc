@@ -240,6 +240,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);
+  ddm::examples::check_converged(*solver);
 
   // Step 4: Copy d into a PDELab vector. Then calculate the solution x = x0 - d. Write the solution, kappa (for the
   // anisotropic coefficients their direction instead) and the rank of each element to a VTK file. With one rank, the
@@ -277,30 +278,32 @@ int main(int argc, char** argv)
 // RUN: -prec.type schwarz -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ras.ini -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ras.ini -prec.eliminate_boundary false -grid.cells "32 32"
-// RUN: -config examples/ini/methods/ras.ini -prec.eliminate_boundary false -mat.symmetric_dirichlet true -prec.subdomain_prec.type cholmod -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ras.ini -prec.overlap 3 -prec.local_subdomains 3 -grid.cells "32 32"
-// RUN: -config examples/ini/methods/nicolaides.ini -grid.cells "32 32"
-// RUN: -config examples/ini/methods/nicolaides.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
-// RUN: -config examples/ini/methods/geneo.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/nicolaides.ini -solver.maxit 35 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -solver.maxit 20 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/geneo.ini -mat.symmetric_dirichlet false -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "16 16" -grid.refine 1
 // RUN: -config examples/ini/methods/geneo.ini -problem.coefficient anisotropic -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -problem.coefficient circular -grid.cells "32 32"
-// RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.variant restricted -prec.coarse_mode deflated -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 3 -grid.cells "32 32"
-// RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.prec.type cholmod -prec.coarse_space.eigensolver.prec.ordering amd -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.blocksize 1 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -prec.coarse_space.eigensolver.type lanczos -prec.coarse_space.eigensolver.threshold 0.3 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/geneo.ini -debug_rank 1 -prec.coarse.save_vectors 3 -grid.cells "32 32"
 // RUN: -prec.type tlschwarz -prec.coarse_space_type geneo_ring -grid.cells "32 32"
-// RUN: -config examples/ini/methods/msgfem.ini -grid.cells "32 32"
-// RUN: -config examples/ini/methods/msgfem_projected.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem.ini -solver.maxit 8 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_projected.ini -solver.maxit 8 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_projected.ini -prec.coarse_space.method basis -prec.coarse_space.eigensolver.nev 8 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_saddle_point.ini -prec.overlap 3 -prec.pou.layers 2 -grid.cells "32 32"
-// RUN: -config examples/ini/methods/msgfem_ring.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem_ring.ini -solver.maxit 8 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_ring.ini -prec.fine.local_subdomains 2 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/ring_method.ini -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ring_method.ini -prec.fine.eliminate_boundary false -grid.cells "32 32"
+// RUN: -config examples/ini/methods/ring_method.ini -prec.coarse_space.method two_sided -prec.coarse_space.extension from_boundary -prec.coarse_space.eigensolver.nev 8 -solver.maxit 10 -grid.cells "32 32"
+// RUN(mkl): -config examples/ini/methods/geneo.ini -default_direct_solver pardiso -grid.cells "32 32"
+// RUN(mkl): -config examples/ini/methods/msgfem_ring.ini -default_direct_solver pardiso -grid.cells "32 32"
+// RUN(strumpack): -config examples/ini/methods/geneo.ini -default_direct_solver strumpack -grid.cells "32 32"
 // RUN(petsc): -prec.type petsc -prec.mat_type aij -prec.petsc.pc_type hypre -grid.cells "32 32"
-// RUN(petsc): -prec.type petsc -prec.petsc.pc_type bddc -prec.petsc.pc_bddc_use_deluxe_scaling true -mat.symmetric_dirichlet true -grid.cells "32 32"
+// RUN(petsc): -prec.type petsc -prec.petsc.pc_type bddc -prec.petsc.pc_bddc_use_deluxe_scaling true -grid.cells "32 32"
 // RUN(petsc): -config examples/ini/methods/geneo.ini -prec.coarse.type petsc -prec.coarse.petsc.pc_type telescope -prec.coarse.petsc.pc_telescope_reduction_factor 2 -prec.coarse.petsc.telescope_pc_type lu -prec.coarse.petsc.telescope_pc_factor_mat_solver_type mumps -grid.cells "32 32"

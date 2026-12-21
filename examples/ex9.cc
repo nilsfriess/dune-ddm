@@ -282,6 +282,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
     auto d = A->create_domain_vector();
     auto solver = ddm::create_solver<RF>(config.sub("flow.solver"), A, ddm::create_prec<RF>(config.sub("flow.prec"), A));
     solver->solve(r, d);
+    ddm::examples::check_converged(*solver);
     DDM_CHECK(solver->last_result().converged, "ex9: the solver for the flow did not converge, see the options in [flow]");
 
     // psi = 0 - d, and r^T d = psi^T A psi is the integral of |grad psi|^2 = |b|^2
@@ -366,6 +367,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   {
     ddm::examples::TimedPhase phase("solve");
     solver->solve(r, d);
+    ddm::examples::check_converged(*solver);
   }
   ddm::examples::check_residual(*A, r, d);
   auto x = A->create_domain_vector();

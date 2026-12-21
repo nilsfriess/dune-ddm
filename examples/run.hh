@@ -84,6 +84,23 @@ void check_residual(const Mat<T>& A, const Vec<T>& r, const Vec<T>& d)
   logger::info("{}: {:.6e}", name, relative);
 }
 
+namespace detail {
+// Whether a solver passed to check_converged() did not converge
+inline bool not_converged = false;
+} // namespace detail
+
+/** Checks that the last solve of `solver` converged. If not, this prints a warning on rank 0, and run_example() returns 1
+ *  after the example has finished, so that the results and the logger report are still written.
+ */
+template <class T>
+void check_converged(const Solver<T>& solver)
+{
+  const auto& r = solver.last_result();
+  if (r.converged) return;
+  detail::not_converged = true;
+  logger::warn("The solver did not converge: reduction {:.3e} after {} iterations", r.reduction, r.iterations);
+}
+
 /** Times a phase of a run as the event "Run"/name, from a phase barrier before it to a phase barrier after it (see
  *  Logger::phase_barrier()). With barriers, the time is the same on all ranks: the wall-clock time of the phase, until
  *  the slowest rank has finished it. Collective, except when the phase ends by an exception: then the closing barrier is
@@ -134,8 +151,9 @@ inline int abort_on_error(const std::exception& e, std::string_view program = "e
 }
 
 /** Run an example with the same configuration, reporting and error handling on every rank.
- *  The example creates the grid directly in the supplied unique_ptr. UGGrid destruction is collective, so
- *  the grid must stay alive until the catch block can report a failure on just one rank and abort MPI.
+ *  Returns 1 if a solver did not converge, see check_converged(). The example creates the grid directly in the supplied
+ *  unique_ptr. UGGrid destruction is collective, so the grid must stay alive until the catch block can report a failure
+ *  on just one rank and abort MPI.
  *
  *  If dune-ddm was built with PETSc, PETSc is initialized before the example runs and finalized after it. PETSc reads
  *  its global options from the subtree `petsc` of the config (see set_petsc_options()), e.g. `-petsc.log_view ""`.
@@ -158,7 +176,7 @@ int run_example(int argc, char** argv, Run&& run)
     DDM_PETSC_CALL(PetscFinalize());
 #endif
     Logger::get().report(MPI_COMM_WORLD);
-    return 0;
+    return detail::not_converged ? 1 : 0;
   }
   catch (const std::exception& e) {
     return abort_on_error(e, program);

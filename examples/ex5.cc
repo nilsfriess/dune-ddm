@@ -372,6 +372,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   {
     ddm::examples::TimedPhase phase("solve");
     solver->solve(r, d);
+    ddm::examples::check_converged(*solver);
   }
   auto x = A->create_domain_vector();
   ddm::examples::copy(x0, x);
