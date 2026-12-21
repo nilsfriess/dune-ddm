@@ -349,9 +349,9 @@ std::vector<Index> constrained_dofs(const C& cc)
  *  assembled on one rank (see detail::Engine), and the element and face matrices are recorded (for GenEO/MsGFEM)
  *  unless config["mat.record_values"] says otherwise.
  *
- *  All dofs constrained in go are treated as Dirichlet dofs: their rows are replaced by unit rows (see
- *  Mat::zero_rows()), and with config["mat.symmetric_dirichlet"] = true also their columns by unit columns (see
- *  Mat::zero_rows_and_cols()), which keeps a symmetric matrix symmetric. If `hermitian` (the Jacobian is Hermitian
+ *  All dofs constrained in go are treated as Dirichlet dofs: their rows and columns are replaced by unit rows and
+ *  columns (see Mat::zero_rows_and_cols()), which keeps a symmetric matrix symmetric, or only their rows with
+ *  config["mat.symmetric_dirichlet"] = false (see Mat::zero_rows()). If `hermitian` (the Jacobian is Hermitian
  *  before the Dirichlet dofs are treated) and mat.symmetric_dirichlet is set, the matrix is declared Hermitian (see
  *  Mat::set_hermitian()). The recorded matrices are not changed. Every rank holding a constrained dof must have it in
  *  the constraints. The Jacobian then belongs to the correction form of PDELab: with the residual r of
@@ -388,7 +388,7 @@ std::shared_ptr<ddm::Mat<typename GO::Traits::JacobianField>> assemble_jacobian(
   }
   A->assemble();
   const auto dirichlet = detail::constrained_dofs(go.localAssembler().trialConstraints());
-  const bool symmetric_dirichlet = config.get("mat.symmetric_dirichlet", false);
+  const bool symmetric_dirichlet = config.get("mat.symmetric_dirichlet", true);
   if (symmetric_dirichlet) A->zero_rows_and_cols(dirichlet);
   else A->zero_rows(dirichlet);
   A->set_hermitian(hermitian && symmetric_dirichlet);
