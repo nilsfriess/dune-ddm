@@ -20,13 +20,17 @@
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <type_traits>
 #include <typeindex>
 #include <utility>
 #include <vector>
 
 namespace ddm {
 namespace detail {
+// Tag of Communication::broadcast() for a span, distinct from the ones of the pattern setup and of ExchangeState
+inline constexpr int span_broadcast_tag = 5;
 
 /// Which of a CommunicationPattern's two plans an exchange runs on.
 enum class PlanKind : std::uint8_t {
@@ -355,6 +359,39 @@ public:
     return {std::move(exchanger), detail::PlanKind::Broadcast};
   }
 
+  /** Broadcasts `values`, one per local index, from the owners of the indices to all ranks holding copies of them. For
+   *  data in host memory that is not a Vec, e.g. integers. Blocks until the values are in place. Collective.
+   */
+  template <class U>
+  void broadcast(std::span<U> values) const
+  {
+    static_assert(std::is_trivially_copyable_v<U>, "the values are sent as bytes");
+    DDM_CHECK(values.size() == owner_mask.size(), "communication: broadcast() expects {} values, got {}", owner_mask.size(), values.size());
+
+    std::map<int, std::vector<U>> received;
+    std::map<int, std::vector<U>> sent;
+    std::vector<MPI_Request> requests;
+    const auto n_bytes = [](const std::vector<U>& buffer) { return static_cast<int>(buffer.size() * sizeof(U)); };
+    for (const auto& [peer, indices] : pattern->broadcast_indices()) {
+      if (!indices.recv_idx.empty()) {
+        auto& buffer = received[peer];
+        buffer.resize(indices.recv_idx.size());
+        MPI_Irecv(buffer.data(), n_bytes(buffer), MPI_BYTE, peer, detail::span_broadcast_tag, mpi_comm(), &requests.emplace_back());
+      }
+      if (!indices.send_idx.empty()) {
+        auto& buffer = sent[peer];
+        for (auto i : indices.send_idx) buffer.push_back(values[i]);
+        MPI_Isend(buffer.data(), n_bytes(buffer), MPI_BYTE, peer, detail::span_broadcast_tag, mpi_comm(), &requests.emplace_back());
+      }
+    }
+    MPI_Waitall(static_cast<int>(requests.size()), requests.data(), MPI_STATUSES_IGNORE);
+
+    for (const auto& [peer, buffer] : received) {
+      const auto& recv_idx = pattern->broadcast_indices().at(peer).recv_idx;
+      for (std::size_t k = 0; k < recv_idx.size(); ++k) values[recv_idx[k]] = buffer[k];
+    }
+  }
+
   /** Reduces the values of shared indices across all their holders: the values at all shared
    *  indices are sent around to owners and copy holders and combined there with \p op.
    *
@@ -402,6 +439,10 @@ public:
 
   /// The MPI communicator together with the rank and size in it
   Communicator communicator() const { return c; }
+
+  /// The MPI communicator of the exchanges, a duplicate of the one passed to the constructor (see
+  /// CommunicationPattern::communicator())
+  MPI_Comm mpi_comm() const { return pattern->communicator(); }
 
   /// The rank in the communicator
   [[nodiscard]] int rank() const { return c.rank(); }
