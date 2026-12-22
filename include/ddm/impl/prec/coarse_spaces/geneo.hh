@@ -19,7 +19,9 @@ namespace ddm {
  *  by the partition of unity D. A_neu is the Neumann matrix on the overlapping subdomain (A must have been assembled
  *  with record_values). The rows A's zero_rows() was called for are treated as Dirichlet dofs. If a symmetric matrix
  *  is attached to A (see Mat<T>::get_symmetric_part()) then this matrix (instead of A) is used to build the Neumann
- *  matrix (this is the eigenvalue problem of the so-called Δ-GenEO method from arxiv:2103.16703).
+ *  matrix (this is the eigenvalue problem of the so-called Δ-GenEO method from arxiv:2103.16703). This matrix must be
+ *  Hermitian, and both matrices of the eigenproblem are declared Hermitian (see LocalMat::set_hermitian()), so the
+ *  eigensolver factorizes A_neu - sigma D A_neu D with CHOLMOD by default (see Eigensolver::make_shift_invert()).
  *
  *  With local subdomains (see partition_matrix_with_overlap()), every local subdomain j solves this eigenproblem on its
  *  own region, with its Neumann matrix and its partition of unity D_j = fine.pous[j]. Its vectors are block j of the
@@ -56,6 +58,8 @@ std::shared_ptr<CoarseSpace<T>> geneo_coarse_space(const Dune::ParameterTree& co
     const auto region_dirichlet = region.region_indices(dirichlet);
     lhs->zero_rows_and_cols(region_dirichlet, T{1});
     rhs->zero_rows_and_cols(region_dirichlet, T{0});
+    lhs->set_hermitian(true);
+    rhs->set_hermitian(true);
 
     auto eigensolver = create_eigensolver<T>(config.sub("eigensolver"), lhs, rhs);
     eigensolver->solve();

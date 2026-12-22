@@ -304,7 +304,8 @@ inline Overlap extend_overlap(const Communication& comm, const Pattern& graph, i
 
 /** Returns the restriction of the global matrix A to the overlapping index set, i.e. the rows of the global matrix
  *  for the indices in the set, without the columns outside the set. The local matrix is created with config (see
- *  create_local_mat_like(): without a type, it has the type of A's local matrix). Collective.
+ *  create_local_mat_like(): without a type, it has the type of A's local matrix), and it is declared Hermitian if A
+ *  is (see Mat::set_hermitian()). Collective.
  *
  *  ovlp must have been created from A's communication. The local matrix of A must support host_csr().
  *
@@ -372,6 +373,7 @@ std::shared_ptr<LocalMat<T>> overlapping_matrix(const Dune::ParameterTree& confi
     A_ovlp->add_values(std::span(&i, 1), cols, values);
   }
   A_ovlp->assemble();
+  A_ovlp->set_hermitian(A.hermitian()); // a principal submatrix of the global matrix
   return A_ovlp;
 }
 } // namespace ddm

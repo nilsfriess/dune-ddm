@@ -3,10 +3,14 @@
 #include "ddm/impl/eigensolver/spectra.hh"
 #include "ddm/impl/mat/istlmat.hh"
 #include "ddm/impl/multivec/istlmultivec.hh"
+#include "ddm/impl/prec/cholmod.hh"
 #include "ddm/impl/prec/ilu_istl.hh"
 #include "ddm/impl/prec/jacobiprec.hh"
 #include "ddm/impl/prec/noneprec.hh"
 #include "ddm/impl/prec/pardiso.hh"
+#ifdef DUNE_DDM_HAVE_PETSC
+#include "ddm/impl/prec/petsc.hh"
+#endif
 #include "ddm/impl/prec/schwarz.hh"
 #include "ddm/impl/prec/strumpack.hh"
 #include "ddm/impl/prec/two_level_schwarz.hh"
@@ -38,8 +42,14 @@ void register_all()
   register_prec<T>("jacobi", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<JacobiPrec<T>>(config, std::move(A)); });
   register_prec<T>("ilu", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<IstlILUPrec<T>>(config, std::move(A)); });
   register_prec<T>("umfpack", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<UMFPACKPrec<T>>(config, std::move(A)); });
+  register_prec<T>("cholmod", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<CholmodPrec<T>>(config, std::move(A)); });
 #ifdef DUNE_DDM_HAVE_STRUMPACK
   register_prec<T>("strumpack", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<StrumpackPrec<T>>(config, std::move(A)); });
+#endif
+#ifdef DUNE_DDM_HAVE_PETSC
+  // PETSc is built for one scalar type
+  if constexpr (std::is_same_v<T, PetscScalar>)
+    register_prec<T>("petsc", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PetscPrec<T>>(config, std::move(A)); });
 #endif
 #ifdef DUNE_DDM_HAVE_MKL_PARDISO
   register_prec<T>("pardiso", BackendId::istl, [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<PardisoPrec<T>>(config, std::move(A)); });
@@ -58,6 +68,9 @@ void register_all()
   // Register solvers
   register_solver<T>(
       "gmres", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) { return std::make_shared<GMResSolver<T>>(config, std::move(A), std::move(P)); });
+  register_solver<T>("fgmres", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) {
+    return std::make_shared<GMResSolver<T>>(config, std::move(A), std::move(P), /*flexible=*/true);
+  });
   register_solver<T>(
       "direct", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) { return std::make_shared<DirectSolver<T>>(config, std::move(A), std::move(P)); });
 
@@ -81,11 +94,15 @@ void register_events()
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("Mat", event);
   for (const auto* event : {"solve"}) logger.registerOrGetEvent("GMRES", event);
   for (const auto* event : {"factorize", "solve"}) logger.registerOrGetEvent("UMFPACK", event);
+  for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("CHOLMOD", event);
 #ifdef DUNE_DDM_HAVE_STRUMPACK
   for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("STRUMPACK", event);
 #endif
 #ifdef DUNE_DDM_HAVE_MKL_PARDISO
   for (const auto* event : {"factorize", "solve", "solve_multi"}) logger.registerOrGetEvent("PARDISO", event);
+#endif
+#ifdef DUNE_DDM_HAVE_PETSC
+  for (const auto* event : {"setup", "apply", "vectors", "convert"}) logger.registerOrGetEvent("PETSc", event);
 #endif
   for (const auto* event : {"apply"}) logger.registerOrGetEvent("ILU", event);
   for (const auto* event : {"coarse space", "apply"}) logger.registerOrGetEvent("Two-level Schwarz", event);

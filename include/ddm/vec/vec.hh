@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <dune/common/parametertree.hh>
 #include <memory>
+#include <ostream>
 #include <span>
 #include <string>
 #include <utility>
@@ -301,5 +302,14 @@ Vec<T> create_vec(const Dune::ParameterTree& config, Index n)
   DDM_CHECK(n >= 0, "vec: negative size {}", n);
   initialize();
   return Vec<T>(VecRegistry<T>::instance().create("vec", config, "istl", n));
+}
+
+/// Writes the size and the local Euclidean norm of `v`. Usually not useful: it only exists because some of ISTL's
+/// solvers require that their vectors can be printed.
+/// @ingroup linalg
+template <class T>
+std::ostream& operator<<(std::ostream& os, const Vec<T>& v)
+{
+  return os << "Vec(size " << v.size() << ", local norm " << v.two_norm() << ")";
 }
 } // namespace ddm

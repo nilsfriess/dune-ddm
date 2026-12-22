@@ -99,7 +99,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   using X = GO::Traits::Domain;
   X x0(gfs, 0.0);
   auto comm = make_communication(gfs);
-  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm);
+  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm, /* hermitian = */ true);
   auto r = ddm::examples::assemble_residual(go, x0, *A);
 
   auto P = ddm::create_prec<RF>(config.sub("prec"), A);
@@ -116,7 +116,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   Dune::PDELab::addSolutionToVTKWriter(writer, gfs, x);
   std::vector<int> ranks(gv.size(0), gv.comm().rank());
   writer.addCellData(ranks, "Rank");
-  writer.write("ex1");
+  if (config.get("vtk", true)) writer.write("ex1");
 }
 } // namespace
 
@@ -128,4 +128,5 @@ int main(int argc, char** argv)
 // Runs of ctest -L examples, each with every rank count in DDM_EXAMPLE_RANKS (see examples/CMakeLists.txt):
 // RUN: -config examples/ini/methods/geneo.ini -grid.cells "4 4 16"
 // RUN: -config examples/ini/methods/geneo.ini -prec.fine.local_subdomains 2 -grid.cells "4 4 16"
+// RUN: -config examples/ini/methods/geneo.ini -prec.fine.eliminate_boundary false -mat.symmetric_dirichlet true -prec.fine.subdomain_prec.type cholmod -grid.cells "4 4 16"
 // RUN: -config examples/ini/methods/msgfem_saddle_point.ini -grid.cells "4 4 16"

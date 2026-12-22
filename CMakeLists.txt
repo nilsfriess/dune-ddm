@@ -186,6 +186,14 @@ if(TARGET MKL::MKL)
   message(STATUS "MKL found, the PARDISO solver is available")
 endif()
 
+# PETSc is optional, it provides the petsc preconditioner. It is searched for in
+# cmake/modules/DuneDdmMacros.cmake like SuiteSparse.
+if(TARGET PkgConfig::PETSc)
+  target_link_libraries(duneddm PUBLIC PkgConfig::PETSc)
+  target_compile_definitions(duneddm PUBLIC DUNE_DDM_HAVE_PETSC=1)
+  message(STATUS "PETSc ${PETSc_VERSION} found, the petsc preconditioner is available")
+endif()
+
 find_package(Eigen3 NO_MODULE REQUIRED)
 
 # Install dune-ddm's own cmake modules (DuneDdmMacros.cmake) for consumers.

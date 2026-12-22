@@ -64,7 +64,7 @@ public:
     // factorisation, the coarse space and the coarse correction start on all ranks at the same time.
     auto& logger = Logger::get();
     logger.record_memory("after fine assembly");
-    const MPI_Comm comm = schwarz_.get_overlap()->comm->communication_pattern().communicator();
+    const MPI_Comm comm = schwarz_.get_overlap()->comm->mpi_comm();
     logger.phase_barrier(comm);
 
     const auto coarse_space_type = config.get("coarse_space_type", "nicolaides");

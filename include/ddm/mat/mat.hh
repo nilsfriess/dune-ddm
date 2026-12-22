@@ -134,7 +134,20 @@ public:
     }
   }
 
-  /// All rows passed to zero_rows() so far (possibly with duplicates), e.g. the Dirichlet dofs
+  /** As zero_rows(), but also sets the columns to zero, so that a symmetric matrix stays symmetric. For Dirichlet
+   *  conditions, this gives the same solution if it is zero at these rows, e.g. a correction.
+   */
+  void zero_rows_and_cols(std::span<const Index> rows, T diag = T{1})
+  {
+    zeroed_rows_.insert(zeroed_rows_.end(), rows.begin(), rows.end());
+    local_->zero_rows_and_cols(rows, diag);
+    if (!comm_) return;
+
+    // The rows are zero now, zero_rows() only sets the diagonal entries
+    for (auto i : rows) local_->zero_rows(std::span(&i, 1), diag / multiplicity_[static_cast<std::size_t>(i)]);
+  }
+
+  /// All rows passed to zero_rows() or zero_rows_and_cols() so far (possibly with duplicates), e.g. the Dirichlet dofs
   const std::vector<Index>& zeroed_rows() const { return zeroed_rows_; }
 
   /// `y = A x`. Collective.
@@ -193,6 +206,12 @@ public:
   LocalMat<T>& local() { return *local_; }
   /// The local matrix of this rank
   const LocalMat<T>& local() const { return *local_; }
+
+  /// Declares whether the matrix is Hermitian (symmetric for real `T`), see LocalMat::set_hermitian(). The flag is
+  /// stored in the local matrix. Its restrictions to the overlapping subdomain (see overlapping_matrix()) take it over.
+  void set_hermitian(bool hermitian) { local_->set_hermitian(hermitian); }
+  /// Whether the matrix is declared Hermitian, see set_hermitian()
+  bool hermitian() const { return local_->hermitian(); }
 
   /// Sets vectors that span the (near) kernel of the matrix, e.g. for the Nicolaides coarse space
   void set_near_kernel(std::vector<Vec<T>> near_kernel)

@@ -8,16 +8,26 @@
 #   DDM_EXAMPLE_POSTFLAGS   MPIEXEC_POSTFLAGS
 #   DDM_EXAMPLE_SOURCE_DIR  the repository root, the run directories link to its examples/ and data/
 #   DDM_EXAMPLE_RUN_DIR     where the run directories are created
+#   DDM_EXAMPLE_FEATURES    the optional dependencies that were found, e.g. petsc
 # and then calls ddm_add_example_tests() for every example.
 
 # ddm_add_example_tests(<program> <executable> <source>): one test per RUN line of <source> and rank count, named
-# <program>/<line>/np<ranks>. The line numbers count the RUN lines of the file, starting at 1.
+# <program>/<line>/np<ranks>. The line numbers count the RUN lines of the file, starting at 1. A line
+# `// RUN(<feature>): <arguments>` needs the optional dependency <feature> (one of DDM_EXAMPLE_FEATURES); without it, its
+# tests are disabled, so that ctest lists them as not run and the numbers of the other lines stay the same.
 function(ddm_add_example_tests program executable source)
-  file(STRINGS "${source}" run_lines REGEX "^// RUN:")
+  file(STRINGS "${source}" run_lines REGEX "^// RUN(\\([a-z_]+\\))?:")
   set(line 0)
   foreach(run_line IN LISTS run_lines)
     math(EXPR line "${line} + 1")
-    string(REGEX REPLACE "^// RUN:" "" args "${run_line}")
+    set(disabled FALSE)
+    if(run_line MATCHES "^// RUN\\(([a-z_]+)\\):")
+      list(FIND DDM_EXAMPLE_FEATURES "${CMAKE_MATCH_1}" index)
+      if(index EQUAL -1)
+        set(disabled TRUE)
+      endif()
+    endif()
+    string(REGEX REPLACE "^// RUN(\\([a-z_]+\\))?:" "" args "${run_line}")
     # Split like a shell does, so that "16 16" stays one argument
     separate_arguments(args UNIX_COMMAND "${args}")
     foreach(ranks IN LISTS DDM_EXAMPLE_RANKS)
@@ -35,6 +45,7 @@ function(ddm_add_example_tests program executable source)
         LABELS examples
         WORKING_DIRECTORY "${dir}"
         PROCESSORS ${ranks}
+        DISABLED ${disabled}
         TIMEOUT 300
         ENVIRONMENT "OMP_NUM_THREADS=1;MKL_NUM_THREADS=1")
     endforeach()

@@ -491,6 +491,12 @@ TestSuite test_spmm()
   expected.middleCols(3, 2) = A_dense * Mx.middleCols(1, 2);
   t.check(approx(to_eigen(*Y), expected), "views of X and Y");
 
+  Y->fill(T(0));
+  A->spmm(*X->columns(0, 3), *Y->columns(2, 3));
+  expected = Matrix<T>::Zero(8, 5);
+  expected.middleCols(2, 3) = A_dense * Mx.leftCols(3);
+  t.check(approx(to_eigen(*Y), expected), "three columns");
+
   A->spmm(*X->columns(0, 2), *X->columns(2, 2));
   expected = Mx;
   expected.middleCols(2, 2) = A_dense * Mx.leftCols(2);

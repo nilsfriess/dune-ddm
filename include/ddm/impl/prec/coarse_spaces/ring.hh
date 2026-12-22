@@ -162,6 +162,8 @@ std::shared_ptr<CoarseSpace<T>> ring_coarse_space(const Dune::ParameterTree& con
     for (auto k : ring_dirichlet) is_dirichlet[k] = true;
     lhs->zero_rows_and_cols(ring_dirichlet, T{1});
     rhs->zero_rows_and_cols(ring_dirichlet, T{0});
+    lhs->set_hermitian(true); // A_neu must be Hermitian, see geneo_coarse_space()
+    rhs->set_hermitian(true);
 
     std::shared_ptr<MultiVec<T>> ring_vectors;
     if (!harmonic) {

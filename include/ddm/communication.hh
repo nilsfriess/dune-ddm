@@ -20,19 +20,35 @@
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <type_traits>
 #include <typeindex>
 #include <utility>
 #include <vector>
 
 namespace ddm {
 namespace detail {
-
 /// Which of a CommunicationPattern's two plans an exchange runs on.
 enum class PlanKind : std::uint8_t {
   Broadcast,
   Reduction,
 };
+
+/// Starts the exchange of the values of `v` (anything that `plan` can pack) with the peers of `plan`: posts the
+/// receives, then packs and sends. The requests are appended to `requests`.
+template <class Plan, class V>
+void post_exchange(MPI_Comm comm, Plan& plan, V& v, std::vector<MPI_Request>& requests)
+{
+  const auto post = [&](const auto& buffers, auto mpi_call) {
+    for (const auto& [peer, buffer] : buffers) {
+      using T = typename std::remove_cvref_t<decltype(buffer)>::value_type;
+      mpi_call(buffer.data(), static_cast<int>(buffer.size()), Dune::MPITraits<T>::getType(), peer, 4, comm, &requests.emplace_back());
+    }
+  };
+  post(plan.recv_buffers(), MPI_Irecv);
+  post(plan.pack(v), MPI_Isend);
+}
 
 /** The state of one kind of exchange (broadcast or reduction) for one backend and element type:
  *  the exchange plan holding the message buffers, and the requests of an ongoing exchange.
@@ -63,13 +79,7 @@ public:
     auto& mv = v.multivec();
     if (!plan) plan = mv.make_exchange_plan(idxs);
 
-    const auto mpi_type = Dune::MPITraits<T>::getType();
-
-    // Post the receives
-    for (const auto& [peer, buffer] : plan->recv_buffers()) MPI_Irecv(buffer.data(), (int)buffer.size(), mpi_type, peer, 4, pcomm, &requests.emplace_back());
-
-    // Post the sends
-    for (const auto& [peer, buffer] : plan->pack(mv)) MPI_Isend(buffer.data(), (int)buffer.size(), mpi_type, peer, 4, pcomm, &requests.emplace_back());
+    post_exchange(pcomm, *plan, mv, requests);
 
     target = &mv;
     reduction_op = op;
@@ -355,6 +365,20 @@ public:
     return {std::move(exchanger), detail::PlanKind::Broadcast};
   }
 
+  /** Broadcasts `values`, one per local index, from the owners of the indices to all ranks holding copies of them. For
+   *  data in host memory that is not a Vec, e.g. integers. Blocks until the values are in place. Collective.
+   */
+  template <class U>
+  void broadcast(std::span<U> values) const
+  {
+    DDM_CHECK(values.size() == owner_mask.size(), "communication: broadcast() expects {} values, got {}", owner_mask.size(), values.size());
+    HostExchangePlan<U> plan(pattern->broadcast_indices());
+    std::vector<MPI_Request> requests;
+    detail::post_exchange(mpi_comm(), plan, values, requests);
+    MPI_Waitall(static_cast<int>(requests.size()), requests.data(), MPI_STATUSES_IGNORE);
+    plan.unpack(values, ReductionOperation::None);
+  }
+
   /** Reduces the values of shared indices across all their holders: the values at all shared
    *  indices are sent around to owners and copy holders and combined there with \p op.
    *
@@ -402,6 +426,10 @@ public:
 
   /// The MPI communicator together with the rank and size in it
   Communicator communicator() const { return c; }
+
+  /// The MPI communicator of the exchanges, a duplicate of the one passed to the constructor (see
+  /// CommunicationPattern::communicator())
+  MPI_Comm mpi_comm() const { return pattern->communicator(); }
 
   /// The rank in the communicator
   [[nodiscard]] int rank() const { return c.rank(); }

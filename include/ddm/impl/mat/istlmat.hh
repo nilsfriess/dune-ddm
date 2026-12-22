@@ -8,6 +8,7 @@
 #include "ddm/mat/pattern.hh"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <dune/istl/experimental/bcrsmatrix.hh>
 #include <memory>
@@ -140,14 +141,22 @@ private:
     }
   }
 
-  // One column at a time, so that all accesses to X and Y are contiguous
+  // Four columns at a time, so that each row of A is read once for all of them
   void do_spmm(const MultiVec<T>& X, MultiVec<T>& Y) const override
   {
-    const auto x = as_istl(X).data();
-    auto y = as_istl(Y).data();
+    const T* x = as_istl(X).data().data();
+    T* y = as_istl(Y).data().data();
     const std::size_t x_rows = X.rows();
     const std::size_t y_rows = Y.rows();
-    for (std::size_t j = 0; j < static_cast<std::size_t>(X.cols()); ++j) mv_data(x.data() + j * x_rows, y.data() + j * y_rows);
+    const auto cols = static_cast<std::size_t>(X.cols());
+    std::size_t j = 0;
+    for (; j + 4 <= cols; j += 4) spmm_columns<4>(x + j * x_rows, x_rows, y + j * y_rows, y_rows);
+    switch (cols - j) {
+    case 3: spmm_columns<3>(x + j * x_rows, x_rows, y + j * y_rows, y_rows); break;
+    case 2: spmm_columns<2>(x + j * x_rows, x_rows, y + j * y_rows, y_rows); break;
+    case 1: mv_data(x + j * x_rows, y + j * y_rows); break;
+    default: break;
+    }
   }
 
   void do_get_diag(Vec<T>& diag) const override
@@ -214,6 +223,23 @@ private:
       T y_i{0};
       for (auto ci = row.begin(); ci != row.end(); ++ci) y_i += *ci * x[ci.index()];
       y[i] = y_i;
+    }
+  }
+
+  // Y = A X for NC columns, where x and y point to the first column of X and Y and their columns are x_rows and y_rows
+  // apart
+  template <std::size_t NC>
+  void spmm_columns(const T* x, std::size_t x_rows, T* y, std::size_t y_rows) const
+  {
+    for (std::size_t i = 0; i < A_.N(); ++i) {
+      const auto row = A_[i];
+      std::array<T, NC> y_i{};
+      for (auto ci = row.begin(); ci != row.end(); ++ci) {
+        const T a = *ci;
+        const std::size_t c = ci.index();
+        for (std::size_t k = 0; k < NC; ++k) y_i[k] += a * x[k * x_rows + c];
+      }
+      for (std::size_t k = 0; k < NC; ++k) y[k * y_rows + i] = y_i[k];
     }
   }
 

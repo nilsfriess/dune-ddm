@@ -24,6 +24,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef DUNE_DDM_HAVE_PETSC
+#include <ddm/petsc.hh>
+#endif
+
 namespace ddm::examples {
 /** Reads the configuration of a run: first the ini files in the option `-config` (separated by spaces), in this order, so
  *  that a later file overrides an earlier one, then all options `-key value` on the command line, which override the
@@ -129,6 +133,9 @@ inline int abort_on_error(const std::exception& e, std::string_view program = "e
 /** Run an example with the same configuration, reporting and error handling on every rank.
  *  The example creates the grid directly in the supplied unique_ptr. UGGrid destruction is collective, so
  *  the grid must stay alive until the catch block can report a failure on just one rank and abort MPI.
+ *
+ *  If dune-ddm was built with PETSc, PETSc is initialized before the example runs and finalized after it. PETSc reads
+ *  its global options from the subtree `petsc` of the config (see set_petsc_options()), e.g. `-petsc.log_view ""`.
  */
 template <class Grid, class Run>
 int run_example(int argc, char** argv, Run&& run)
@@ -138,8 +145,15 @@ int run_example(int argc, char** argv, Run&& run)
   try {
     const auto& helper = Dune::MPIHelper::instance(argc, argv);
     const auto config = read_config(argc, argv);
+#ifdef DUNE_DDM_HAVE_PETSC
+    set_petsc_options(config.sub("petsc")); // first, since PetscInitialize() reads options like -log_view
+    DDM_PETSC_CALL(PetscInitialize(nullptr, nullptr, nullptr, nullptr));
+#endif
     run(config, helper, grid);
     grid.reset();
+#ifdef DUNE_DDM_HAVE_PETSC
+    DDM_PETSC_CALL(PetscFinalize());
+#endif
     Logger::get().report(MPI_COMM_WORLD);
     return 0;
   }

@@ -36,7 +36,9 @@ namespace ddm {
  *  If a symmetric part is attached to A (see Mat::attach_symmetric_matrix()), A_neu is the Neumann matrix of the
  *  symmetric part (which then needs record_values instead of A), while harmonicity is still defined by A_sub. Since D
  *  vanishes on the outermost layer, D A_neu D equals the restriction of the symmetric part to the overlapping subdomain,
- *  scaled by D from both sides.
+ *  scaled by D from both sides. A_neu must be Hermitian, and A_neu and D A_neu D are declared Hermitian (see
+ *  LocalMat::set_hermitian()), so the eigensolvers of the methods projected and two_sided factorize
+ *  A_neu - sigma D A_neu D with CHOLMOD by default (see Eigensolver::make_shift_invert()).
  *
  *  With inner_product = ring, the harmonic functions are not measured in the A_neu-energy on the overlapping subdomain,
  *  but in the energy of the Neumann matrix on the ring of ring_coarse_space() (see detail::ring_layers()): the energy of
@@ -87,6 +89,8 @@ std::shared_ptr<CoarseSpace<T>> msgfem_coarse_space(const Dune::ParameterTree& c
     auto region_dirichlet = subdomain.region.region_indices(dirichlet);
     lhs->zero_rows_and_cols(region_dirichlet, T{1});
     rhs->zero_rows_and_cols(region_dirichlet, T{0});
+    lhs->set_hermitian(true); // A_neu must be Hermitian, as in geneo_coarse_space()
+    rhs->set_hermitian(true);
 
     auto harmonic_space = detail::subdomain_harmonic_space<T>(subdomain.layer, fine.overlap->layers, A_sub, std::move(region_dirichlet), A_dir);
 
