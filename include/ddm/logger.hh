@@ -32,6 +32,7 @@
 #include <iostream>
 #include <mpi.h>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <ostream>
 #include <ratio>
@@ -602,9 +603,9 @@ public:
    *      "events": { "Family/event": { "time": [ t_0, ..., t_{P-1} ], "calls": [ ... ] }, ... },
    *      "stats": { "name": [ v_0, ..., v_{P-1} ], ... } }
    *
-   *  Times are in seconds. An event or stat that a rank does not have is 0 (events) or null (stats) for that rank. Unlike
-   *  report(), this does not require that all ranks registered the same events in the same order. meta must be a valid
-   *  JSON value (e.g. an object with the configuration of the run), it is only used on rank 0. Collective.
+   *  Times are in seconds. An event or stat that a rank does not have is 0 (events) or null (stats) for that rank. meta
+   *  must be a valid JSON value (e.g. an object with the configuration of the run), it is only used on rank 0.
+   *  Collective.
    */
   void write_json(MPI_Comm comm, const std::string& filename, const std::string& meta = "{}") const
   {
@@ -612,67 +613,8 @@ public:
     int size = 0;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
-
-    // Every rank describes its events and stats in one string, one per line: "e\t<name>\t<ns>\t<calls>" or
-    // "s\t<name>\t<value>". Names contain no tabs or newlines.
-    std::ostringstream local;
-    local.precision(17);
-    for (const auto& family : families)
-      for (const auto& event : family.events)
-        if (event.times_called > 0) local << "e\t" << family.name << '/' << event.name << '\t' << event.total_time.count() << '\t' << event.times_called << '\n';
-    for (const auto& [name, value] : stats_) local << "s\t" << name << '\t' << value << '\n';
-    local << "s\tmemory/max rss [MB]\t" << max_rss_mb() << '\n';
-    const auto local_str = local.str();
-
-    const int local_len = static_cast<int>(local_str.size());
-    std::vector<int> lens(rank == 0 ? size : 0);
-    MPI_Gather(&local_len, 1, MPI_INT, lens.data(), 1, MPI_INT, 0, comm);
-    std::vector<int> displs(rank == 0 ? size : 0);
-    std::string all;
-    if (rank == 0) {
-      for (int p = 1; p < size; ++p) displs[p] = displs[p - 1] + lens[p - 1];
-      all.resize(static_cast<std::size_t>(displs.back() + lens.back()));
-    }
-    MPI_Gatherv(local_str.data(), local_len, MPI_CHAR, all.data(), lens.data(), displs.data(), MPI_CHAR, 0, comm);
+    const auto [events, stats] = gather(comm);
     if (rank != 0) return;
-
-    // Parse the lines of every rank, keeping the names in the order in which they first appear
-    struct EventData {
-      std::vector<double> time;
-      std::vector<std::size_t> calls;
-    };
-    std::vector<std::pair<std::string, EventData>> events;
-    std::vector<std::pair<std::string, std::vector<std::optional<double>>>> stats;
-    const auto find = [](auto& list, const std::string& name) -> auto& {
-      for (auto& [n, d] : list)
-        if (n == name) return d;
-      return list.emplace_back(name, typename std::remove_reference_t<decltype(list)>::value_type::second_type{}).second;
-    };
-    for (int p = 0; p < size; ++p) {
-      std::istringstream in(all.substr(static_cast<std::size_t>(displs[p]), static_cast<std::size_t>(lens[p])));
-      std::string line;
-      while (std::getline(in, line)) {
-        std::vector<std::string> fields;
-        std::size_t start = 0;
-        for (auto tab = line.find('\t'); tab != std::string::npos; tab = line.find('\t', start)) {
-          fields.push_back(line.substr(start, tab - start));
-          start = tab + 1;
-        }
-        fields.push_back(line.substr(start));
-        if (fields[0] == "e") {
-          auto& d = find(events, fields[1]);
-          d.time.resize(static_cast<std::size_t>(size), 0.0);
-          d.calls.resize(static_cast<std::size_t>(size), 0);
-          d.time[p] = static_cast<double>(std::stoull(fields[2])) * 1e-9;
-          d.calls[p] = std::stoull(fields[3]);
-        }
-        else {
-          auto& d = find(stats, fields[1]);
-          d.resize(static_cast<std::size_t>(size));
-          d[p] = std::stod(fields[2]);
-        }
-      }
-    }
 
     std::ofstream out(filename);
     if (!out) {
@@ -691,7 +633,7 @@ public:
     out << "{\n  \"ranks\": " << size << ",\n  \"meta\": " << meta << ",\n  \"events\": {";
     for (std::size_t i = 0; i < events.size(); ++i) {
       const auto& [name, d] = events[i];
-      out << (i == 0 ? "\n" : ",\n") << "    " << json_string(name) << ": {\"time\": ";
+      out << (i == 0 ? "\n" : ",\n") << "    " << json_string(name.first + '/' + name.second) << ": {\"time\": ";
       write_list(d.time, [&](double t) { out << t; });
       out << ", \"calls\": ";
       write_list(d.calls, [&](std::size_t c) { out << c; });
@@ -737,80 +679,128 @@ public:
    * @param comm An MPI communicator
    * @param &out An output stream (by default is std::cout, could also be a filestream)
    *
-   * Only output on rank 0 of the communicator is created. Since this computes means/minima/maxima
-   * over all ranks in the communicator, all events that were logged /must/ be created on all MPI
-   * ranks in \p comm.
+   * Only output on rank 0 of the communicator is created. The events of the ranks are matched by name,
+   * so the ranks can have different events. The mean, minimum and maximum are over all ranks in \p comm,
+   * and a rank that did not call an event counts with time 0. "Times called" is the maximum over the
+   * ranks. Events that no rank called are not printed. Collective.
    */
   void report(MPI_Comm comm, std::ostream& out = std::cout) const
   {
-    using namespace std::literals;
-
     int rank = 0;
     MPI_Comm_rank(comm, &rank);
     int size = 0;
     MPI_Comm_size(comm, &size);
+    const auto events = gather(comm).events;
+    if (rank != 0) return;
 
-    if (rank == 0) {
-      out << "\n==========================================================================================\n";
-      out << "#                                 Logger report (";
-      out << size << " Ranks) " << std::setw(34 - num_digits(size)) << "#\n";
-      out << "==========================================================================================\n\n";
-    }
+    out << "\n==========================================================================================\n";
+    out << "#                                 Logger report (";
+    out << size << " Ranks) " << std::setw(34 - num_digits(size)) << "#\n";
+    out << "==========================================================================================\n\n";
 
-    if (rank == 0) {
-      out << "------------------------------------------------------------------------------------------\n";
-      out << "User Event            |   Mean time [s] |    Min time [s] |    Max time [s] | Times called\n";
-      out << "------------------------------------------------------------------------------------------\n";
-    }
+    out << "------------------------------------------------------------------------------------------\n";
+    out << "User Event            |   Mean time [s] |    Min time [s] |    Max time [s] | Times called\n";
+    out << "------------------------------------------------------------------------------------------\n";
 
-    for (const auto& family : families) {
-      // Events that were not called on any rank are not printed (all events of the library are registered, whether
-      // the corresponding objects exist or not), and neither are families without any called events. The maximum
-      // over all ranks makes this decision the same on all ranks, so they all take part in the same reductions below.
-      std::vector<std::size_t> called;
-      called.reserve(family.events.size());
-      for (const auto& event : family.events) called.push_back(event.times_called);
-      MPI_Allreduce(MPI_IN_PLACE, called.data(), static_cast<int>(called.size()), MPI_UNSIGNED_LONG, MPI_MAX, comm);
-      if (std::ranges::none_of(called, [](auto c) { return c > 0; })) continue;
+    // The families in the order in which they first appear
+    std::vector<std::string> family_names;
+    for (const auto& [name, _] : events)
+      if (std::ranges::find(family_names, name.first) == family_names.end()) family_names.push_back(name.first);
 
-      if (rank == 0) out << std::left << std::setw(22) << family.name << '|' << '\n';
-      for (std::size_t i = 0; i < family.events.size(); ++i) {
-        if (called[i] == 0) continue;
-        const auto& event = family.events[i];
-        const auto [mean, min, max] = meanMinMaxTime(comm, event);
-        if (rank == 0) {
-          out << "  " << std::left << std::setw(20) << event.name;
-          out << "| " << std::right << std::setw(15) << mean / 1.0s << ' ';
-          out << "| " << std::right << std::setw(15) << min / 1.0s << ' ';
-          out << "| " << std::right << std::setw(15) << max / 1.0s << ' ';
-          out << "| " << std::right << std::setw(12) << event.times_called;
-
-          out << '\n';
-        }
+    for (const auto& family : family_names) {
+      out << std::left << std::setw(22) << family << '|' << '\n';
+      for (const auto& [name, data] : events) {
+        if (name.first != family) continue;
+        out << "  " << std::left << std::setw(20) << name.second;
+        out << "| " << std::right << std::setw(15) << std::accumulate(data.time.begin(), data.time.end(), 0.0) / size << ' ';
+        out << "| " << std::right << std::setw(15) << std::ranges::min(data.time) << ' ';
+        out << "| " << std::right << std::setw(15) << std::ranges::max(data.time) << ' ';
+        out << "| " << std::right << std::setw(12) << std::ranges::max(data.calls);
+        out << '\n';
       }
     }
-    if (rank == 0) out << "------------------------------------------------------------------------------------------\n";
+    out << "------------------------------------------------------------------------------------------\n";
   }
 
 private:
-  std::tuple<Duration, Duration, Duration> meanMinMaxTime(MPI_Comm comm, const Event& event) const
+  /// The time in seconds and the number of calls of an event on every rank, 0 for ranks that did not call it
+  struct EventData {
+    std::vector<double> time;
+    std::vector<std::size_t> calls;
+  };
+
+  /// The events and stats of all ranks, in the order in which they first appear when going through the ranks
+  struct GatheredData {
+    std::vector<std::pair<std::pair<std::string, std::string>, EventData>> events; ///< (family, event) -> data
+    std::vector<std::pair<std::string, std::vector<std::optional<double>>>> stats; ///< name -> value on every rank
+  };
+
+  /** Gathers the events that were called at least once and the stats of all ranks on rank 0 of `comm`, matched by name.
+   *  The result is empty on the other ranks. Collective.
+   */
+  GatheredData gather(MPI_Comm comm) const
   {
-    auto val = event.total_time.count();
-    std::size_t mean{};
-    std::size_t min{};
-    std::size_t max{};
-
-    // Use the standard MPI types for size_t
-    static_assert(sizeof(std::size_t) == sizeof(unsigned long), "size_t must be unsigned long");
-    MPI_Allreduce(&val, &mean, 1, MPI_UNSIGNED_LONG, MPI_SUM, comm);
-    MPI_Allreduce(&val, &min, 1, MPI_UNSIGNED_LONG, MPI_MIN, comm);
-    MPI_Allreduce(&val, &max, 1, MPI_UNSIGNED_LONG, MPI_MAX, comm);
-
+    int rank = 0;
     int size = 0;
+    MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
-    mean /= size;
 
-    return {Duration(mean), Duration(min), Duration(max)};
+    // Every rank describes its events and stats in one string, one per line: "e\t<family>\t<event>\t<ns>\t<calls>" or
+    // "s\t<name>\t<value>". Names contain no tabs or newlines.
+    std::ostringstream local;
+    local.precision(17);
+    for (const auto& family : families)
+      for (const auto& event : family.events)
+        if (event.times_called > 0) local << "e\t" << family.name << '\t' << event.name << '\t' << event.total_time.count() << '\t' << event.times_called << '\n';
+    for (const auto& [name, value] : stats_) local << "s\t" << name << '\t' << value << '\n';
+    local << "s\tmemory/max rss [MB]\t" << max_rss_mb() << '\n';
+    const auto local_str = local.str();
+
+    const int local_len = static_cast<int>(local_str.size());
+    std::vector<int> lens(rank == 0 ? size : 0);
+    MPI_Gather(&local_len, 1, MPI_INT, lens.data(), 1, MPI_INT, 0, comm);
+    std::vector<int> displs(rank == 0 ? size : 0);
+    std::string all;
+    if (rank == 0) {
+      for (int p = 1; p < size; ++p) displs[p] = displs[p - 1] + lens[p - 1];
+      all.resize(static_cast<std::size_t>(displs.back() + lens.back()));
+    }
+    MPI_Gatherv(local_str.data(), local_len, MPI_CHAR, all.data(), lens.data(), displs.data(), MPI_CHAR, 0, comm);
+    GatheredData result;
+    if (rank != 0) return result;
+
+    const auto find = [](auto& list, const auto& name) -> auto& {
+      for (auto& [n, d] : list)
+        if (n == name) return d;
+      return list.emplace_back(name, typename std::remove_reference_t<decltype(list)>::value_type::second_type{}).second;
+    };
+    for (int p = 0; p < size; ++p) {
+      std::istringstream in(all.substr(static_cast<std::size_t>(displs[p]), static_cast<std::size_t>(lens[p])));
+      std::string line;
+      while (std::getline(in, line)) {
+        std::vector<std::string> fields;
+        std::size_t start = 0;
+        for (auto tab = line.find('\t'); tab != std::string::npos; tab = line.find('\t', start)) {
+          fields.push_back(line.substr(start, tab - start));
+          start = tab + 1;
+        }
+        fields.push_back(line.substr(start));
+        if (fields[0] == "e") {
+          auto& d = find(result.events, std::pair(fields[1], fields[2]));
+          d.time.resize(static_cast<std::size_t>(size), 0.0);
+          d.calls.resize(static_cast<std::size_t>(size), 0);
+          // registerEvent() can create several events with the same name
+          d.time[p] += static_cast<double>(std::stoull(fields[3])) * 1e-9;
+          d.calls[p] += std::stoull(fields[4]);
+        }
+        else {
+          auto& d = find(result.stats, fields[1]);
+          d.resize(static_cast<std::size_t>(size));
+          d[p] = std::stod(fields[2]);
+        }
+      }
+    }
+    return result;
   }
 
   // @brief Returns the number of digits of an integer-type number.

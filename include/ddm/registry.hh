@@ -13,7 +13,7 @@
 #include <utility>
 
 namespace ddm {
-/** Registers the built-in implementations and the events of the Logger.
+/** Registers the built-in implementations.
  *
  *  The create_*() functions call it, so users only need to call it before they access a registry directly. Safe to
  *  call more than once.

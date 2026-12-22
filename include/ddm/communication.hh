@@ -328,15 +328,6 @@ public:
       // Return 1 if we're the owner, zero otherwise
       return r.rank == c.rank() ? 1 : 0;
     });
-
-    // The exchangers are created lazily, on the first exchange of a given backend and element type,
-    // and register these events themselves. Logger::report() is collective and reduces over the
-    // events in registration order, so pin that order here, where we are on a collective path
-    // anyway. The exchangers pick the same events up again via registerOrGetEvent().
-    Logger::get().registerOrGetEvent("Communication", "broadcast begin");
-    Logger::get().registerOrGetEvent("Communication", "broadcast wait");
-    Logger::get().registerOrGetEvent("Communication", "reduce begin");
-    Logger::get().registerOrGetEvent("Communication", "reduce wait");
   }
 
   Communication(const Communication&) = delete;
