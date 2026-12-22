@@ -51,6 +51,7 @@ The @ref config "configuration reference" lists the keys of every class.
 |                                 | `tlschwarz` | TwoLevelSchwarzPrec                                                            |
 | `solver`                        | `gmres`     | GMResSolver (default)                                                          |
 |                                 | `direct`    | DirectSolver                                                                   |
+|                                 | `richardson` | RichardsonSolver                                                              |
 | `prec.coarse_space.eigensolver` | `spectra`   | SpectraEigensolver (default)                                                   |
 |                                 | `lanczos`   | LanczosEigensolver                                                             |
 

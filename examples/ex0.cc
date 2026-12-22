@@ -293,6 +293,7 @@ int main(int argc, char** argv)
 // RUN: -config examples/ini/methods/geneo.ini -debug_rank 1 -prec.coarse.save_vectors 3 -grid.cells "32 32"
 // RUN: -prec.type tlschwarz -prec.coarse_space_type geneo_ring -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem.ini -solver.maxit 8 -grid.cells "32 32"
+// RUN: -config examples/ini/methods/msgfem.ini -solver.type richardson -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_projected.ini -solver.maxit 8 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_projected.ini -prec.coarse_space.method basis -prec.coarse_space.eigensolver.nev 8 -grid.cells "32 32"
 // RUN: -config examples/ini/methods/msgfem_saddle_point.ini -prec.overlap 3 -prec.pou.layers 2 -grid.cells "32 32"

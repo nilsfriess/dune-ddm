@@ -17,6 +17,7 @@
 #include "ddm/impl/prec/umfpack.hh"
 #include "ddm/impl/solver/direct.hh"
 #include "ddm/impl/solver/gmres.hh"
+#include "ddm/impl/solver/richardson.hh"
 #include "ddm/registry.hh"
 
 #include <complex>
@@ -93,6 +94,9 @@ void register_all()
       "gmres", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) { return std::make_shared<GMResSolver<T>>(config, std::move(A), std::move(P)); });
   register_solver<T>("fgmres", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) {
     return std::make_shared<GMResSolver<T>>(config, std::move(A), std::move(P), /*flexible=*/true);
+  });
+  register_solver<T>("richardson", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) {
+    return std::make_shared<RichardsonSolver<T>>(config, std::move(A), std::move(P));
   });
   register_solver<T>(
       "direct", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A, std::shared_ptr<Prec<T>> P) { return std::make_shared<DirectSolver<T>>(config, std::move(A), std::move(P)); });
