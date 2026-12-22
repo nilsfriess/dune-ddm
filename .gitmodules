@@ -68,7 +68,3 @@
 	path = extern/suitesparse
 	url = https://github.com/DrTimothyAldenDavis/SuiteSparse.git
 	shallow = true
-[submodule "extern/STRUMPACK"]
-	path = extern/STRUMPACK
-	url = https://github.com/pghysels/STRUMPACK.git
-	shallow = true

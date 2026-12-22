@@ -303,7 +303,6 @@ int main(int argc, char** argv)
 // RUN: -config examples/ini/methods/ring_method.ini -prec.coarse_space.method two_sided -prec.coarse_space.extension from_boundary -prec.coarse_space.eigensolver.nev 8 -solver.maxit 10 -grid.cells "32 32"
 // RUN(mkl): -config examples/ini/methods/geneo.ini -default_direct_solver pardiso -grid.cells "32 32"
 // RUN(mkl): -config examples/ini/methods/msgfem_ring.ini -default_direct_solver pardiso -grid.cells "32 32"
-// RUN(strumpack): -config examples/ini/methods/geneo.ini -default_direct_solver strumpack -grid.cells "32 32"
 // RUN(petsc): -prec.type petsc -prec.mat_type aij -prec.petsc.pc_type hypre -grid.cells "32 32"
 // RUN(petsc): -prec.type petsc -prec.petsc.pc_type bddc -prec.petsc.pc_bddc_use_deluxe_scaling true -grid.cells "32 32"
 // RUN(petsc): -config examples/ini/methods/geneo.ini -prec.coarse.type petsc -prec.coarse.petsc.pc_type telescope -prec.coarse.petsc.pc_telescope_reduction_factor 2 -prec.coarse.petsc.telescope_pc_type lu -prec.coarse.petsc.telescope_pc_factor_mat_solver_type mumps -grid.cells "32 32"

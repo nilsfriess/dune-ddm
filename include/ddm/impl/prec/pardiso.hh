@@ -31,7 +31,7 @@ namespace ddm {
  *  @config `type = pardiso` and `type = pardiso_cholesky`
  *  - `msglvl`:   1 prints PARDISO's statistics
  *  - `iparm<i>`: sets iparm[i] for 1 <= i < 64 (0-based, as in MKL's C documentation), overriding the defaults of this
- *                class. Values that PARDISO does not accept are not caught. As for UMFPACK and STRUMPACK, there is no
+ *                class. Values that PARDISO does not accept are not caught. As for UMFPACK, there is no
  *                iterative refinement by default (`iparm7 = 0`), so the preconditioner is a fixed linear operator.
  *                PARDISO still refines twice when it had to perturb pivots.
  *

@@ -47,7 +47,6 @@ The @ref config "configuration reference" lists the keys of every class.
 |                                 | `cholmod`   | CholmodPrec                                                                    |
 |                                 | `pardiso`   | PardisoLU, if dune-ddm was built with MKL                                      |
 |                                 | `pardiso_cholesky` | PardisoCholesky, if dune-ddm was built with MKL                         |
-|                                 | `strumpack` | StrumpackPrec, if dune-ddm was built with STRUMPACK                            |
 |                                 | `schwarz`   | SchwarzPrec                                                                    |
 |                                 | `tlschwarz` | TwoLevelSchwarzPrec                                                            |
 | `solver`                        | `gmres`     | GMResSolver (default)                                                          |

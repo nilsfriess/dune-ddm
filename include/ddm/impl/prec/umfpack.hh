@@ -20,7 +20,7 @@ namespace ddm {
  *
  *  apply_transposed() solves with `A^T`, or `A^H` for complex T.
  *
- *  @config `type = umfpack`, no keys. `type = lu` selects it too, except for `float` with STRUMPACK available.
+ *  @config `type = umfpack`, no keys. `type = lu` selects it too, except for `float` with MKL available.
  *
  *  @ingroup lu
  */

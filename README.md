@@ -12,7 +12,7 @@ mkdir build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release
 make
 ```
-During CMake configuration, this will also build a few dependencies (METIS, ParMETIS, SuiteSparse, STRUMPACK, Eigen, and Spectra).
+During CMake configuration, this will also build a few dependencies (METIS, ParMETIS, SuiteSparse, Eigen, and Spectra).
 
 If you already cloned without `--recurse-submodules`, fetch the submodules with:
 

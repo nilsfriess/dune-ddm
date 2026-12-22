@@ -186,11 +186,12 @@ void register_prec(std::string name, BackendId backend, typename PrecRegistry<T>
  *
  *  | `package`   | `lu`                                  | `cholesky`      |
  *  |-------------|---------------------------------------|-----------------|
- *  | empty       | UMFPACKPrec (float: STRUMPACK if found) | CholmodPrec   |
+ *  | empty       | UMFPACKPrec (float: PardisoLU)        | CholmodPrec     |
  *  | `umfpack`   | UMFPACKPrec                           | default         |
- *  | `strumpack` | StrumpackPrec                         | default         |
  *  | `cholmod`   | default                               | CholmodPrec     |
  *  | `pardiso`   | PardisoLU                             | PardisoCholesky |
+ *
+ *  UMFPACK does not support float, so `lu` needs MKL for float.
  *
  *  Throws if the package is unknown or dune-ddm was built without it. The factorizations get the config of the `lu` or
  *  `cholesky` they stand for. Not thread-safe: set it before creating preconditioners, e.g. with the option

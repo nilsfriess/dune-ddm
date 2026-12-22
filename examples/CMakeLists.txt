@@ -93,9 +93,6 @@ get_target_property(ddm_definitions duneddm COMPILE_DEFINITIONS)
 if("DUNE_DDM_HAVE_MKL_PARDISO=1" IN_LIST ddm_definitions)
   list(APPEND ddm_example_features mkl)
 endif()
-if("DUNE_DDM_HAVE_STRUMPACK=1" IN_LIST ddm_definitions)
-  list(APPEND ddm_example_features strumpack)
-endif()
 
 if(ddm_example_tests_calls AND MPIEXEC_EXECUTABLE)
   # file(GENERATE), because the paths of the programs ($<TARGET_FILE:...>) are only known when the build files are written

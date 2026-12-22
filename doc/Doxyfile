@@ -113,8 +113,7 @@ SEARCH_INCLUDES        = NO
 # are the optional-dependency macros the headers test.
 PREDEFINED             = DOXYGEN=1 \
                          DUNE_DDM_HAVE_MKL_PARDISO=1 \
-                         DUNE_DDM_HAVE_SPECTRA=1 \
-                         DUNE_DDM_HAVE_STRUMPACK=1
+                         DUNE_DDM_HAVE_SPECTRA=1
 
 #---------------------------------------------------------------------------
 # Warnings

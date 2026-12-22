@@ -52,7 +52,7 @@ if(DDM_SANITIZE)
   message(STATUS "Sanitizers enabled for all targets: ${DDM_SANITIZE}")
 endif()
 
-# METIS, ParMETIS, SuiteSparse, Eigen and STRUMPACK from extern/. This has to
+# METIS, ParMETIS, SuiteSparse and Eigen from extern/. This has to
 # come before the DUNE modules are added, because they search for these
 # libraries.
 include(extern/BundledDeps.cmake)
@@ -169,13 +169,6 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/ddm
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         FILES_MATCHING PATTERN "*.hh")
 target_link_libraries(duneddm PUBLIC Dune::ISTL)
-
-# STRUMPACK is optional, it is searched for in cmake/modules/DuneDdmMacros.cmake
-# like SuiteSparse.
-if(TARGET STRUMPACK::strumpack)
-  target_link_libraries(duneddm PUBLIC STRUMPACK::strumpack)
-  target_compile_definitions(duneddm PUBLIC DUNE_DDM_HAVE_STRUMPACK=1)
-endif()
 
 # MKL is optional, it provides the PARDISO solver. It is searched for in
 # cmake/modules/DuneDdmMacros.cmake like SuiteSparse, point CMake to it with

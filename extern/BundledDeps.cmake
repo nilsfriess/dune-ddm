@@ -1,9 +1,9 @@
-# Builds METIS, ParMETIS, SuiteSparse, Eigen and STRUMPACK from the submodules
+# Builds METIS, ParMETIS, SuiteSparse and Eigen from the submodules
 # in extern/ and installs them into build/extern/install. This happens at
 # configure time because the DUNE modules search for these libraries while
 # being configured. Build logs are written to build/extern/<name>-build.log.
 option(DUNE_DDM_BUNDLED_DEPS
-  "Build METIS, ParMETIS, SuiteSparse, Eigen and STRUMPACK from the submodules in extern/ while configuring"
+  "Build METIS, ParMETIS, SuiteSparse and Eigen from the submodules in extern/ while configuring"
   ON)
 
 if(NOT DUNE_DDM_BUNDLED_DEPS)
@@ -79,7 +79,7 @@ set(BUILD_SHARED_LIBS ON CACHE BOOL "")
   endif()
 endfunction()
 
-# Used by SuiteSparse and STRUMPACK, and found again later by dune-common, so
+# Used by SuiteSparse, and found again later by dune-common, so
 # everything uses the same BLAS/LAPACK (select with -DBLA_VENDOR=...). Read
 # BLA_VENDOR first, since FindBLAS sets it to "All" when it is empty.
 if(BLA_VENDOR)
@@ -90,11 +90,10 @@ endif()
 find_package(BLAS REQUIRED)
 find_package(LAPACK REQUIRED)
 
-# ParMETIS and STRUMPACK need METIS, so the order matters.
+# ParMETIS needs METIS, so the order matters.
 include(${DDM_EXTERN_DIR}/bundled/metis.cmake)
 include(${DDM_EXTERN_DIR}/bundled/parmetis.cmake)
 include(${DDM_EXTERN_DIR}/bundled/suitesparse.cmake)
 include(${DDM_EXTERN_DIR}/bundled/eigen.cmake)
-include(${DDM_EXTERN_DIR}/bundled/strumpack.cmake)
 
 list(PREPEND CMAKE_PREFIX_PATH ${DDM_DEPS_PREFIX})
