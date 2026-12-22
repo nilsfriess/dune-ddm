@@ -3,6 +3,8 @@
 //   is ILU(0), which differs from both, so they also show that the options reach PETSc.
 // - Parallel matrix (a MATIS): PETSc's Jacobi against dune-ddm's, also after update(), and a solve with a tight inner
 //   Krylov solver (PCKSP), without a preconditioner and with BDDC, whose result must solve the system.
+// - PCHPDDM with our Neumann matrices (hpddm_overlap), if PETSc was built with HPDDM: the two-level method must converge
+//   in a few iterations.
 // Run on 1, 2 and 4 ranks; with 1 rank the "parallel" matrix is sequential.
 
 #include "ddm/communication.hh"
@@ -11,6 +13,7 @@
 #include "ddm/mat/pattern.hh"
 #include "ddm/petsc.hh"
 #include "ddm/prec/prec.hh"
+#include "ddm/solver/solver.hh"
 #include "test_helpers.hh"
 
 #include <array>
@@ -95,7 +98,9 @@ std::shared_ptr<Mat<double>> parallel_laplacian(int n)
       for (auto i : element(ex, ey))
         for (auto j : element(ex, ey)) pattern.add(i, j);
   pattern.finalize();
-  auto A = create_mat<double>(Dune::ParameterTree{}, pattern, std::move(comm));
+  Dune::ParameterTree config;
+  config["record_values"] = "true"; // for the Neumann matrices of PCHPDDM
+  auto A = create_mat<double>(config, pattern, std::move(comm));
 
   std::array<double, 16> K{4, -1, -2, -1, -1, 4, -1, -2, -2, -1, 4, -1, -1, -2, -1, 4};
   for (auto& v : K) v /= 6;
@@ -188,6 +193,35 @@ TestSuite test_solve(const std::string& inner_pc)
   t.check(comm.norm(residual) <= 1e-10 * comm.norm(r)) << "relative residual " << comm.norm(residual) / comm.norm(r);
   return t;
 }
+
+#ifdef PETSC_HAVE_HPDDM
+// FGMRES with PCHPDDM, GenEO with the Neumann matrices on the subdomains with `overlap` layers
+TestSuite test_hpddm(int overlap)
+{
+  TestSuite t("hpddm with overlap " + std::to_string(overlap));
+  const auto A = parallel_laplacian(16);
+  auto config = petsc_config("hpddm");
+  config["mat_type"] = "aij";
+  config["hpddm_overlap"] = std::to_string(overlap);
+  config["petsc.pc_hpddm_levels_1_pc_type"] = "asm";
+  config["petsc.pc_hpddm_levels_1_pc_asm_overlap"] = std::to_string(overlap);
+  config["petsc.pc_hpddm_levels_1_sub_pc_type"] = "lu";
+  config["petsc.pc_hpddm_levels_1_eps_nev"] = "4";
+  config["petsc.pc_hpddm_coarse_pc_type"] = "lu";
+  auto P = create_prec<double>(config, A);
+
+  Dune::ParameterTree solver_config;
+  solver_config["type"] = "fgmres";
+  solver_config["reduction"] = "1e-8";
+  auto solver = create_solver<double>(solver_config, A, P);
+  auto r = random_vector(*A);
+  auto z = A->create_domain_vector();
+  solver->solve(r, z);
+  const auto& result = solver->last_result();
+  t.check(result.converged && result.iterations <= 15) << result.iterations << " iterations, reduction " << result.reduction;
+  return t;
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv)
@@ -201,6 +235,10 @@ int main(int argc, char** argv)
   t.subTest(test_against("parallel jacobi", "jacobi", "jacobi", parallel_laplacian(8)));
   t.subTest(test_solve("none"));
   if (helper.size() > 1) t.subTest(test_solve("bddc")); // BDDC needs a MATIS
+#ifdef PETSC_HAVE_HPDDM
+  if (helper.size() > 1)
+    for (int overlap : {1, 2}) t.subTest(test_hpddm(overlap));
+#endif
 
   // The preconditioners are destroyed by now, PETSc objects must not outlive PetscFinalize()
   if (PetscFinalize() != PETSC_SUCCESS) return 1;

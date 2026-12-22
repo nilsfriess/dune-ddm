@@ -16,7 +16,7 @@
 #include <format>
 #include <memory>
 #include <mpi.h>
-#include <numeric>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -36,8 +36,10 @@ namespace ddm {
  *  to PCBDDC as its Dirichlet boundary.
  *
  *  For PETSc, every rank numbers the indices it owns consecutively in local order, after those of the lower ranks.
- *  Every apply() copies the owned entries of `r` into a PETSc vector, and the owned entries of the result into `z`,
- *  then broadcasts them to the other holders.
+ *
+ *  Every apply() costs two vector copies and, for a parallel matrix, a broadcast in addition to PETSc's PCApply(): the
+ *  owned entries of `r` are copied into a PETSc vector, the owned entries of the result are copied into `z`, and
+ *  Communication::broadcast() sends them to the other holders.
  *
  *  PETSc must be initialized with PetscInitialize() before the preconditioner is created, and finalized after it is
  *  destroyed. Only for `T = PetscScalar`, the scalar type of the PETSc build.
@@ -50,17 +52,18 @@ namespace ddm {
  *  - `petsc`:     subtree of PETSc options for the PC, see set_petsc_options(), e.g. `pc_type = lu`. They get a prefix
  *                 of this preconditioner (`ddm_petsc<n>_`), so they do not affect other PETSc objects.
  *  - `mat_type`:  is | aij, the PETSc matrix of a parallel matrix (default is)
- *  - `hpddm_overlap`: if > 0, give PCHPDDM the Neumann matrices on the overlapping subdomains with this many layers
- *                 (see extend_overlap() and NeumannAssembler) as its auxiliary matrices, with the Dirichlet rows
- *                 eliminated symmetrically. Needs `mat_type = aij` and a matrix with recorded element matrices
- *                 (default 0: none)
+ *  - `hpddm_overlap`: if > 0, give PCHPDDM the Neumann matrices on the overlapping subdomains with this many layers as
+ *                 its auxiliary matrices, with the Dirichlet rows eliminated symmetrically. PETSc creates the
+ *                 subdomains (MatIncreaseOverlap() on the owned indices), so they are the ones of PCASM with
+ *                 `pc_hpddm_levels_1_pc_asm_overlap` set to the same number. Needs `mat_type = aij` and a matrix with
+ *                 recorded element matrices (default 0: none)
  *
  *  @ingroup precs
  */
 template <class T>
 class PetscPrec final : public Prec<T> {
   static_assert(std::is_same_v<T, PetscScalar>, "PetscPrec: T must be the scalar type of the PETSc build");
-  static_assert(sizeof(PetscInt) >= sizeof(Index), "PetscPrec: PetscInt is smaller than Index");
+  static_assert(sizeof(PetscInt) >= sizeof(Index), "PetscPrec: PetscInt is smaller than ddm::Index");
 
 public:
   PetscPrec(const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A)
@@ -79,12 +82,12 @@ public:
     const auto prefix = std::format("ddm_petsc{}_", next_id_++);
     set_petsc_options(config.sub("petsc"), prefix);
 
-    comm_ = this->mat()->sequential() ? PETSC_COMM_SELF : this->mat()->communication()->communication_pattern().communicator();
+    comm_ = this->mat()->sequential() ? PETSC_COMM_SELF : this->mat()->communication()->mpi_comm();
     DDM_PETSC_CALL(PCCreate(comm_, &obj_.pc));
     DDM_PETSC_CALL(PCSetOptionsPrefix(obj_.pc, prefix.c_str()));
     {
       Logger::ScopedLog sl{convert_event_};
-      number_indices();
+      if (!this->mat()->sequential()) number_indices();
       update_matrix();
     }
     DDM_PETSC_CALL(MatCreateVecs(obj_.A, &obj_.x, &obj_.y));
@@ -108,15 +111,18 @@ private:
 
     ~Objects()
     {
-      // Destroying after PetscFinalize() would crash, leaking is the lesser evil. Errors are ignored, a destructor must
-      // not throw.
+      // Destroying after PetscFinalize() would crash, leaking is the lesser evil. A destructor must not throw, so errors
+      // are only logged.
       PetscBool finalized = PETSC_TRUE;
       if (PetscFinalized(&finalized) != PETSC_SUCCESS || finalized) return;
-      (void)PCDestroy(&pc);
-      (void)MatDestroy(&A);
-      (void)VecDestroy(&x);
-      (void)VecDestroy(&y);
-      (void)ISLocalToGlobalMappingDestroy(&l2g);
+      const auto log_error = [](PetscErrorCode ierr, const char* call) {
+        if (ierr != PETSC_SUCCESS) logger::error_all("petsc: {} failed with error code {}", call, static_cast<int>(ierr));
+      };
+      log_error(PCDestroy(&pc), "PCDestroy()");
+      log_error(MatDestroy(&A), "MatDestroy()");
+      log_error(VecDestroy(&x), "VecDestroy()");
+      log_error(VecDestroy(&y), "VecDestroy()");
+      log_error(ISLocalToGlobalMappingDestroy(&l2g), "ISLocalToGlobalMappingDestroy()");
     }
 
     PC pc = nullptr;
@@ -129,12 +135,15 @@ private:
   void do_apply(Vec<T>& z, const Vec<T>& r) override
   {
     Logger::ScopedLog sl{apply_event_};
+    const bool sequential = this->mat()->sequential();
     {
       Logger::ScopedLog sl_vectors{vectors_event_};
       const auto view = r.host_view(read);
       PetscScalar* x = nullptr;
       DDM_PETSC_CALL(VecGetArrayWrite(obj_.x, &x));
-      for (std::size_t k = 0; k < owned_.size(); ++k) x[k] = view[static_cast<std::size_t>(owned_[k])];
+      if (sequential) std::copy_n(view.begin(), view.size(), x);
+      else
+        for (std::size_t k = 0; k < owned_.size(); ++k) x[k] = view[owned_[k]];
       DDM_PETSC_CALL(VecRestoreArrayWrite(obj_.x, &x));
     }
     DDM_PETSC_CALL(PCApply(obj_.pc, obj_.x, obj_.y));
@@ -144,10 +153,12 @@ private:
         auto view = z.host_view(read_write);
         const PetscScalar* y = nullptr;
         DDM_PETSC_CALL(VecGetArrayRead(obj_.y, &y));
-        for (std::size_t k = 0; k < owned_.size(); ++k) view[static_cast<std::size_t>(owned_[k])] = y[k];
+        if (sequential) std::copy_n(y, view.size(), view.begin());
+        else
+          for (std::size_t k = 0; k < owned_.size(); ++k) view[owned_[k]] = y[k];
         DDM_PETSC_CALL(VecRestoreArrayRead(obj_.y, &y));
       }
-      if (!this->mat()->sequential()) this->mat()->communication()->broadcast(z);
+      if (!sequential) this->mat()->communication()->broadcast(z);
     }
   }
 
@@ -190,8 +201,8 @@ private:
     DDM_PETSC_CALL(ierr);
   }
 
-  // Gives PCHPDDM the Neumann matrices on our overlapping subdomain, see hpddm_overlap in the class description. Other
-  // PCs ignore them. Collective.
+  // Gives PCHPDDM the Neumann matrices on PETSc's overlapping subdomains, see hpddm_overlap in the class description.
+  // Other PCs ignore them. Collective.
   void set_hpddm_auxiliary_mat()
   {
     if (hpddm_overlap_ == 0) return;
@@ -200,51 +211,71 @@ private:
 #else
     const auto& A = *this->mat();
     DDM_CHECK(!A.sequential() && aij_, "petsc: hpddm_overlap needs a parallel matrix and mat_type = aij");
+    const auto subdomain = petsc_subdomain(hpddm_overlap_);
+
+    // Our overlapping subdomain with as many layers contains the one of PETSc: it starts from all indices we hold, not
+    // only from the owned ones. The owners send the PETSc numbers and Dirichlet flags of their indices to the other
+    // holders.
     const auto ovlp = std::make_shared<const Overlap>(extend_overlap(*A.communication(), A.local().pattern(), hpddm_overlap_));
     const auto n = static_cast<Index>(ovlp->comm->roots().size());
+    std::vector<PetscInt> numbers(n);
+    const PetscInt* original_numbers = nullptr;
+    DDM_PETSC_CALL(ISLocalToGlobalMappingGetIndices(obj_.l2g, &original_numbers));
+    std::copy_n(original_numbers, ovlp->n_original, numbers.begin());
+    DDM_PETSC_CALL(ISLocalToGlobalMappingRestoreIndices(obj_.l2g, &original_numbers));
+    ovlp->comm->broadcast(std::span(numbers));
+    std::vector<unsigned char> is_dirichlet(n);
+    for (auto i : A.zeroed_rows()) is_dirichlet[i] = 1;
+    ovlp->comm->broadcast(std::span(is_dirichlet));
 
-    // The owners send the PETSc numbers and Dirichlet flags of their indices to the other holders
-    auto numbers = create_vec<T>({}, n);
-    auto flags = create_vec<T>({}, n);
-    {
-      auto number_view = numbers.host_view(write);
-      auto flag_view = flags.host_view(write);
-      std::fill(number_view.begin(), number_view.end(), T{0});
-      std::fill(flag_view.begin(), flag_view.end(), T{0});
-      const PetscInt* global = nullptr;
-      DDM_PETSC_CALL(ISLocalToGlobalMappingGetIndices(obj_.l2g, &global));
-      for (Index i = 0; i < ovlp->n_original; ++i) number_view[static_cast<std::size_t>(i)] = T(static_cast<double>(global[i]));
-      DDM_PETSC_CALL(ISLocalToGlobalMappingRestoreIndices(obj_.l2g, &global));
-      for (auto i : A.zeroed_rows()) flag_view[static_cast<std::size_t>(i)] = T{1};
+    // PETSc's subdomain as a region of ours
+    std::vector<Index> indices;
+    std::vector<PetscInt> global;
+    std::vector<Index> dirichlet; // numbered by the region
+    for (Index i = 0; i < n; ++i) {
+      if (!std::ranges::binary_search(subdomain, numbers[i])) continue;
+      if (is_dirichlet[i]) dirichlet.push_back(static_cast<Index>(indices.size()));
+      indices.push_back(i);
+      global.push_back(numbers[i]);
     }
-    ovlp->comm->broadcast(numbers);
-    ovlp->comm->broadcast(flags);
-
-    std::vector<PetscInt> global(static_cast<std::size_t>(n));
-    std::vector<Index> dirichlet;
-    {
-      const auto number_view = numbers.host_view(read);
-      const auto flag_view = flags.host_view(read);
-      for (std::size_t i = 0; i < global.size(); ++i) {
-        global[i] = static_cast<PetscInt>(std::real(number_view[i]));
-        if (std::real(flag_view[i]) > 0.5) dirichlet.push_back(static_cast<Index>(i));
-      }
-    }
+    DDM_CHECK(indices.size() == subdomain.size(), "petsc: only {} of the {} indices of PETSc's overlapping subdomain are in ours", indices.size(), subdomain.size());
 
     const NeumannAssembler<T> na(this->mat(), ovlp);
-    auto neumann = na.matrix({}, Region::whole_subdomain(n));
+    auto neumann = na.matrix({}, Region::from_indices(n, std::move(indices)));
     neumann->zero_rows_and_cols(dirichlet, T{1});
     neumann->set_hermitian(this->mat()->hermitian()); // a Hermitian A comes from Hermitian element matrices
 
     ::Mat aux = seqaij(*neumann);
     IS is = nullptr;
-    DDM_PETSC_CALL(ISCreateGeneral(PETSC_COMM_SELF, n, global.data(), PETSC_COPY_VALUES, &is));
+    DDM_PETSC_CALL(ISCreateGeneral(PETSC_COMM_SELF, std::ssize(global), global.data(), PETSC_COPY_VALUES, &is));
     const auto ierr = PCHPDDMSetAuxiliaryMat(obj_.pc, is, aux, nullptr, nullptr);
     DDM_PETSC_CALL(ISDestroy(&is)); // the PC holds references
     DDM_PETSC_CALL(MatDestroy(&aux));
     DDM_PETSC_CALL(ierr);
     DDM_PETSC_CALL(PCHPDDMHasNeumannMat(obj_.pc, PETSC_TRUE));
 #endif
+  }
+
+  // The PETSc numbers of the indices we own and of `layers` layers of their neighbours in the MATAIJ, ascending.
+  // Collective.
+  std::vector<PetscInt> petsc_subdomain(PetscInt layers) const
+  {
+    PetscInt first = 0;
+    PetscInt last = 0;
+    DDM_PETSC_CALL(MatGetOwnershipRange(obj_.A, &first, &last));
+    IS is = nullptr;
+    DDM_PETSC_CALL(ISCreateStride(PETSC_COMM_SELF, last - first, first, 1, &is));
+    DDM_PETSC_CALL(MatIncreaseOverlap(obj_.A, 1, &is, layers));
+
+    PetscInt size = 0;
+    const PetscInt* indices = nullptr;
+    DDM_PETSC_CALL(ISGetLocalSize(is, &size));
+    DDM_PETSC_CALL(ISGetIndices(is, &indices));
+    std::vector<PetscInt> result(indices, indices + size);
+    DDM_PETSC_CALL(ISRestoreIndices(is, &indices));
+    DDM_PETSC_CALL(ISDestroy(&is));
+    std::ranges::sort(result);
+    return result;
   }
 
   // A new MATSEQAIJ with the entries of `A`
@@ -263,42 +294,25 @@ private:
     return M;
   }
 
-  // Sets owned_, the global size and, for a parallel matrix, the local-to-global map, see the class description.
-  // Collective.
+  // Sets owned_, the global size and the local-to-global map of a parallel matrix, see the class description. Collective.
   void number_indices()
   {
     const auto& A = *this->mat();
-    if (A.sequential()) {
-      owned_.resize(static_cast<std::size_t>(A.rows()));
-      std::iota(owned_.begin(), owned_.end(), Index{0});
-      n_global_ = A.rows();
-      return;
-    }
-
     const auto& comm = *A.communication();
+    owned_.reserve(A.rows());
     for (Index i = 0; i < A.rows(); ++i)
-      if (comm.roots()[static_cast<std::size_t>(i)].rank == comm.rank()) owned_.push_back(i);
+      if (comm.roots()[i].rank == comm.rank()) owned_.push_back(i);
 
-    const auto n_owned = static_cast<PetscInt>(owned_.size());
+    const PetscInt n_owned = std::ssize(owned_);
     PetscInt offset = 0;
     MPI_Exscan(&n_owned, &offset, 1, MPIU_INT, MPI_SUM, comm_);
     if (comm.rank() == 0) offset = 0; // MPI_Exscan leaves the result on rank 0 undefined
     MPI_Allreduce(&n_owned, &n_global_, 1, MPIU_INT, MPI_SUM, comm_);
 
-    // The owners send the numbers to the other holders, as entries of a vector (exact in double up to 2^53)
-    auto numbers = A.create_range_vector();
-    {
-      auto view = numbers.host_view(write);
-      std::fill(view.begin(), view.end(), T{0});
-      for (std::size_t k = 0; k < owned_.size(); ++k) view[static_cast<std::size_t>(owned_[k])] = T(static_cast<double>(offset) + static_cast<double>(k));
-    }
-    comm.broadcast(numbers);
-
-    std::vector<PetscInt> global(static_cast<std::size_t>(A.rows()));
-    {
-      const auto view = numbers.host_view(read);
-      for (std::size_t i = 0; i < global.size(); ++i) global[i] = static_cast<PetscInt>(std::real(view[i]));
-    }
+    // The owners send the numbers to the other holders
+    std::vector<PetscInt> global(A.rows());
+    for (PetscInt k = 0; k < n_owned; ++k) global[owned_[k]] = offset + k;
+    comm.broadcast(std::span(global));
     DDM_PETSC_CALL(ISLocalToGlobalMappingCreate(comm_, 1, A.rows(), global.data(), PETSC_COPY_VALUES, &obj_.l2g));
   }
 
@@ -312,7 +326,7 @@ private:
     DDM_PETSC_CALL(MatDestroy(&obj_.A));
     if (A.sequential()) obj_.A = local;
     else {
-      const auto n_owned = static_cast<PetscInt>(owned_.size());
+      const PetscInt n_owned = std::ssize(owned_);
       DDM_PETSC_CALL(MatCreateIS(comm_, 1, n_owned, n_owned, n_global_, n_global_, obj_.l2g, obj_.l2g, &obj_.A));
       DDM_PETSC_CALL(MatISSetLocalMat(obj_.A, local));
       DDM_PETSC_CALL(MatDestroy(&local)); // the MATIS holds a reference
@@ -329,6 +343,9 @@ private:
     Logger::ScopedLog sl{setup_event_};
     set_hpddm_auxiliary_mat();
     DDM_PETSC_CALL(PCSetUp(obj_.pc));
+    // PCSetUp() leaves the subdomain solvers of e.g. PCASM and PCBJACOBI to the first PCApply(). Set them up here, so that
+    // their factorizations are part of the setup.
+    DDM_PETSC_CALL(PCSetUpOnBlocks(obj_.pc));
     PCFailedReason reason = PC_NOERROR;
     DDM_PETSC_CALL(PCGetFailedReason(obj_.pc, &reason));
     DDM_CHECK(reason == PC_NOERROR, "petsc: the setup of the PC failed: {}", PCFailedReasons[reason]);
@@ -348,7 +365,8 @@ private:
   bool aij_;                          // whether a parallel matrix becomes a MATAIJ instead of a MATIS
   int hpddm_overlap_;                 // the layers of the overlapping subdomains for PCHPDDM, 0 for none
   MPI_Comm comm_ = MPI_COMM_NULL;     // of the PETSc objects
-  std::vector<Index> owned_;          // the local indices this rank owns, in the order of the PETSc numbering
+  std::vector<Index> owned_;          // the local indices this rank owns, in the order of the PETSc numbering. Only for a
+                                      // parallel matrix, like n_global_
   PetscInt n_global_ = 0;             // the global number of indices
   Objects obj_;
 };
