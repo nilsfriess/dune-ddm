@@ -326,7 +326,7 @@ public:
 
     // With phase barriers (see Logger::set_phase_barriers()), the coarse solver starts on all ranks at the same time,
     // so its events do not include waiting for the rows of other ranks
-    const MPI_Comm comm = cs_->overlap->comm->communication_pattern().communicator();
+    const MPI_Comm comm = cs_->overlap->comm->mpi_comm();
     CoarseRows<T> rows;
     {
       Logger::ScopedLog sl_rows{Logger::get().registerOrGetEvent("Coarse correction", "rows")};
@@ -341,7 +341,7 @@ public:
     if (save_vectors > 0 and debug::has_vec_sink<T>()) {
       const int debug_rank = debug::vec_sink_debug_rank<T>();
       Index n_save = std::min<Index>(cs_->size(), save_vectors);
-      MPI_Bcast(&n_save, 1, Dune::MPITraits<Index>::getType(), debug_rank, this->mat()->communication()->communication_pattern().communicator());
+      MPI_Bcast(&n_save, 1, Dune::MPITraits<Index>::getType(), debug_rank, this->mat()->communication()->mpi_comm());
       auto v = create_vector(V0, n_ovlp);
       auto v_novlp = this->mat()->create_domain_vector();
       for (Index i = 0; i < n_save; ++i) {
