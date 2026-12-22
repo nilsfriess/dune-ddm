@@ -219,7 +219,7 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   // local matrix. The global matrix A is the sum of the local matrices of all ranks. The vector r is consistent: all
   // ranks that have a dof have the same value for this dof. Refer to assembly.hh for more information.
   auto comm = make_communication(gfs);
-  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm, true); // the diffusion operator is symmetric
+  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm, /* hermitian = */ true);
   auto r = ddm::examples::assemble_residual(go, x0, *A);
 
   // Make the VTK writer before the preconditioner, because the preconditioner can pass vectors to the debug sink, for
@@ -237,7 +237,6 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   // Step 3: Make the preconditioner and the solver. create_prec() uses the options that start with "prec.", and
   // create_solver() uses the options that start with "solver.". The solver starts with d = 0.
   auto P = ddm::create_prec<RF>(config.sub("prec"), A);
-  if (config.get("prec_info", false)) P->info();
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);

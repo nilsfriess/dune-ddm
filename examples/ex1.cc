@@ -99,11 +99,10 @@ void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::
   using X = GO::Traits::Domain;
   X x0(gfs, 0.0);
   auto comm = make_communication(gfs);
-  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm, true); // linear elasticity is symmetric
+  auto A = ddm::examples::assemble_jacobian(config, go, x0, comm, /* hermitian = */ true);
   auto r = ddm::examples::assemble_residual(go, x0, *A);
 
   auto P = ddm::create_prec<RF>(config.sub("prec"), A);
-  if (config.get("prec_info", false)) P->info();
   auto solver = ddm::create_solver<RF>(config.sub("solver"), A, P);
   auto d = A->create_domain_vector();
   solver->solve(r, d);

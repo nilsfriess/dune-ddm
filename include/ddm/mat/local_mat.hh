@@ -90,8 +90,7 @@ public:
     return hermitian_;
   }
 
-  /** Declares whether the matrix is Hermitian (symmetric for real `T`), like PETSc's `MAT_HERMITIAN` and
-   *  `MAT_SYMMETRIC` (default: false). Nothing checks it: the caller is responsible that it holds, also after later
+  /** Declares whether the matrix is Hermitian (symmetric for real `T`, default: false). Nothing checks it: the caller is responsible that it holds, also after later
    *  changes of the matrix (e.g. zero_rows() makes a Hermitian matrix non-Hermitian). Solvers that read only one
    *  triangle, like CholmodPrec, require it, and the eigensolvers use it to choose their default solver. clone() keeps
    *  it, add() sets it if both matrices are Hermitian and `alpha` is real, and submatrix() keeps it.

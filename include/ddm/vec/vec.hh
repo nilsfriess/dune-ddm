@@ -304,7 +304,8 @@ Vec<T> create_vec(const Dune::ParameterTree& config, Index n)
   return Vec<T>(VecRegistry<T>::instance().create("vec", config, "istl", n));
 }
 
-/// Writes the size and the local Euclidean norm of `v`, e.g. into the error messages of ISTL's solvers
+/// Writes the size and the local Euclidean norm of `v`. Usually not useful: it only exists because some of ISTL's
+/// solvers require that their vectors can be printed.
 /// @ingroup linalg
 template <class T>
 std::ostream& operator<<(std::ostream& os, const Vec<T>& v)

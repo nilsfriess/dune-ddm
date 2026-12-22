@@ -146,7 +146,7 @@ int run_example(int argc, char** argv, Run&& run)
     const auto& helper = Dune::MPIHelper::instance(argc, argv);
     const auto config = read_config(argc, argv);
 #ifdef DUNE_DDM_HAVE_PETSC
-    set_petsc_options(config.sub("petsc"));
+    set_petsc_options(config.sub("petsc")); // first, since PetscInitialize() reads options like -log_view
     DDM_PETSC_CALL(PetscInitialize(nullptr, nullptr, nullptr, nullptr));
 #endif
     run(config, helper, grid);
