@@ -77,6 +77,12 @@ public:
   const Buffers& pack(MultiVec<T>& v) override
   {
     const auto data = v.host_view(read);
+    return pack(std::span<const T>(data.data(), data.size()));
+  }
+
+  /// See pack(), for values in host memory
+  const Buffers& pack(std::span<const T> data)
+  {
     for (auto& [peer, buffer] : send_storage_) {
       const auto& send_idx = idxs_.at(peer).send_idx;
       for (std::size_t k = 0; k < send_idx.size(); ++k) buffer[k] = data[send_idx[k]];
@@ -92,6 +98,12 @@ public:
   void unpack(MultiVec<T>& v, ReductionOperation op) override
   {
     auto data = v.host_view(read_write);
+    unpack(std::span<T>(data.data(), data.size()), op);
+  }
+
+  /// See unpack(), for values in host memory
+  void unpack(std::span<T> data, ReductionOperation op)
+  {
     for (const auto& [peer, buffer] : recv_storage_) {
       const auto& recv_idx = idxs_.at(peer).recv_idx;
       for (std::size_t k = 0; k < recv_idx.size(); ++k) {

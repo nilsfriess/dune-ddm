@@ -29,14 +29,26 @@
 
 namespace ddm {
 namespace detail {
-// Tag of Communication::broadcast() for a span, distinct from the ones of the pattern setup and of ExchangeState
-inline constexpr int span_broadcast_tag = 5;
-
 /// Which of a CommunicationPattern's two plans an exchange runs on.
 enum class PlanKind : std::uint8_t {
   Broadcast,
   Reduction,
 };
+
+/// Starts the exchange of the values of `v` (anything that `plan` can pack) with the peers of `plan`: posts the
+/// receives, then packs and sends. The requests are appended to `requests`.
+template <class Plan, class V>
+void post_exchange(MPI_Comm comm, Plan& plan, V& v, std::vector<MPI_Request>& requests)
+{
+  const auto post = [&](const auto& buffers, auto mpi_call) {
+    for (const auto& [peer, buffer] : buffers) {
+      using T = typename std::remove_cvref_t<decltype(buffer)>::value_type;
+      mpi_call(buffer.data(), static_cast<int>(buffer.size()), Dune::MPITraits<T>::getType(), peer, 4, comm, &requests.emplace_back());
+    }
+  };
+  post(plan.recv_buffers(), MPI_Irecv);
+  post(plan.pack(v), MPI_Isend);
+}
 
 /** The state of one kind of exchange (broadcast or reduction) for one backend and element type:
  *  the exchange plan holding the message buffers, and the requests of an ongoing exchange.
@@ -67,13 +79,7 @@ public:
     auto& mv = v.multivec();
     if (!plan) plan = mv.make_exchange_plan(idxs);
 
-    const auto mpi_type = Dune::MPITraits<T>::getType();
-
-    // Post the receives
-    for (const auto& [peer, buffer] : plan->recv_buffers()) MPI_Irecv(buffer.data(), (int)buffer.size(), mpi_type, peer, 4, pcomm, &requests.emplace_back());
-
-    // Post the sends
-    for (const auto& [peer, buffer] : plan->pack(mv)) MPI_Isend(buffer.data(), (int)buffer.size(), mpi_type, peer, 4, pcomm, &requests.emplace_back());
+    post_exchange(pcomm, *plan, mv, requests);
 
     target = &mv;
     reduction_op = op;
@@ -365,31 +371,12 @@ public:
   template <class U>
   void broadcast(std::span<U> values) const
   {
-    static_assert(std::is_trivially_copyable_v<U>, "the values are sent as bytes");
     DDM_CHECK(values.size() == owner_mask.size(), "communication: broadcast() expects {} values, got {}", owner_mask.size(), values.size());
-
-    std::map<int, std::vector<U>> received;
-    std::map<int, std::vector<U>> sent;
+    HostExchangePlan<U> plan(pattern->broadcast_indices());
     std::vector<MPI_Request> requests;
-    const auto n_bytes = [](const std::vector<U>& buffer) { return static_cast<int>(buffer.size() * sizeof(U)); };
-    for (const auto& [peer, indices] : pattern->broadcast_indices()) {
-      if (!indices.recv_idx.empty()) {
-        auto& buffer = received[peer];
-        buffer.resize(indices.recv_idx.size());
-        MPI_Irecv(buffer.data(), n_bytes(buffer), MPI_BYTE, peer, detail::span_broadcast_tag, mpi_comm(), &requests.emplace_back());
-      }
-      if (!indices.send_idx.empty()) {
-        auto& buffer = sent[peer];
-        for (auto i : indices.send_idx) buffer.push_back(values[i]);
-        MPI_Isend(buffer.data(), n_bytes(buffer), MPI_BYTE, peer, detail::span_broadcast_tag, mpi_comm(), &requests.emplace_back());
-      }
-    }
+    detail::post_exchange(mpi_comm(), plan, values, requests);
     MPI_Waitall(static_cast<int>(requests.size()), requests.data(), MPI_STATUSES_IGNORE);
-
-    for (const auto& [peer, buffer] : received) {
-      const auto& recv_idx = pattern->broadcast_indices().at(peer).recv_idx;
-      for (std::size_t k = 0; k < recv_idx.size(); ++k) values[recv_idx[k]] = buffer[k];
-    }
+    plan.unpack(values, ReductionOperation::None);
   }
 
   /** Reduces the values of shared indices across all their holders: the values at all shared
