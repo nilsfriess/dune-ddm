@@ -52,10 +52,10 @@ namespace ddm {
  *  - `petsc`:     subtree of PETSc options for the PC, see set_petsc_options(), e.g. `pc_type = lu`. They get a prefix
  *                 of this preconditioner (`ddm_petsc<n>_`), so they do not affect other PETSc objects.
  *  - `mat_type`:  is | aij, the PETSc matrix of a parallel matrix (default is)
- *  - `hpddm_overlap`: if > 0, give PCHPDDM the Neumann matrices on the overlapping subdomains with this many layers as
- *                 its auxiliary matrices, with the Dirichlet rows eliminated symmetrically. PETSc creates the
- *                 subdomains (MatIncreaseOverlap() on the owned indices), so they are the ones of PCASM with
- *                 `pc_hpddm_levels_1_pc_asm_overlap` set to the same number. Needs `mat_type = aij` and a matrix with
+ *  - `hpddm_overlap`: if > 0, give PCHPDDM the overlapping subdomains with this many layers (see extend_overlap()) and
+ *                 the Neumann matrices on them, with the Dirichlet rows eliminated symmetrically. PCHPDDM uses these
+ *                 subdomains for the eigenproblems and for the fine level (`pc_hpddm_define_subdomains` is set), so
+ *                 `pc_hpddm_levels_1_pc_asm_overlap` must not be set. Needs `mat_type = aij` and a matrix with
  *                 recorded element matrices (default 0: none)
  *
  *  @ingroup precs
@@ -81,6 +81,12 @@ public:
 
     const auto prefix = std::format("ddm_petsc{}_", next_id_++);
     set_petsc_options(config.sub("petsc"), prefix);
+    if (hpddm_overlap_ > 0) {
+      DDM_CHECK(!config.hasKey("petsc.pc_hpddm_levels_1_pc_asm_overlap"), "petsc: pc_hpddm_levels_1_pc_asm_overlap must not be set, hpddm_overlap defines the subdomains");
+      Dune::ParameterTree options;
+      options["pc_hpddm_define_subdomains"] = "true";
+      set_petsc_options(options, prefix);
+    }
 
     comm_ = this->mat()->sequential() ? PETSC_COMM_SELF : this->mat()->communication()->mpi_comm();
     DDM_PETSC_CALL(PCCreate(comm_, &obj_.pc));
@@ -201,8 +207,8 @@ private:
     DDM_PETSC_CALL(ierr);
   }
 
-  // Gives PCHPDDM the Neumann matrices on PETSc's overlapping subdomains, see hpddm_overlap in the class description.
-  // Other PCs ignore them. Collective.
+  // Gives PCHPDDM the Neumann matrices on our overlapping subdomains, see hpddm_overlap in the class description. Other
+  // PCs ignore them. Collective.
   void set_hpddm_auxiliary_mat()
   {
     if (hpddm_overlap_ == 0) return;
@@ -211,13 +217,10 @@ private:
 #else
     const auto& A = *this->mat();
     DDM_CHECK(!A.sequential() && aij_, "petsc: hpddm_overlap needs a parallel matrix and mat_type = aij");
-    const auto subdomain = petsc_subdomain(hpddm_overlap_);
-
-    // Our overlapping subdomain with as many layers contains the one of PETSc: it starts from all indices we hold, not
-    // only from the owned ones. The owners send the PETSc numbers and Dirichlet flags of their indices to the other
-    // holders.
     const auto ovlp = std::make_shared<const Overlap>(extend_overlap(*A.communication(), A.local().pattern(), hpddm_overlap_));
     const auto n = static_cast<Index>(ovlp->comm->roots().size());
+
+    // The owners send the PETSc numbers and Dirichlet flags of their indices to the other holders
     std::vector<PetscInt> numbers(n);
     const PetscInt* original_numbers = nullptr;
     DDM_PETSC_CALL(ISLocalToGlobalMappingGetIndices(obj_.l2g, &original_numbers));
@@ -227,55 +230,24 @@ private:
     std::vector<unsigned char> is_dirichlet(n);
     for (auto i : A.zeroed_rows()) is_dirichlet[i] = 1;
     ovlp->comm->broadcast(std::span(is_dirichlet));
-
-    // PETSc's subdomain as a region of ours
-    std::vector<Index> indices;
-    std::vector<PetscInt> global;
-    std::vector<Index> dirichlet; // numbered by the region
-    for (Index i = 0; i < n; ++i) {
-      if (!std::ranges::binary_search(subdomain, numbers[i])) continue;
-      if (is_dirichlet[i]) dirichlet.push_back(static_cast<Index>(indices.size()));
-      indices.push_back(i);
-      global.push_back(numbers[i]);
-    }
-    DDM_CHECK(indices.size() == subdomain.size(), "petsc: only {} of the {} indices of PETSc's overlapping subdomain are in ours", indices.size(), subdomain.size());
+    std::vector<Index> dirichlet;
+    for (Index i = 0; i < n; ++i)
+      if (is_dirichlet[i]) dirichlet.push_back(i);
 
     const NeumannAssembler<T> na(this->mat(), ovlp);
-    auto neumann = na.matrix({}, Region::from_indices(n, std::move(indices)));
+    auto neumann = na.matrix({}, Region::whole_subdomain(n));
     neumann->zero_rows_and_cols(dirichlet, T{1});
     neumann->set_hermitian(this->mat()->hermitian()); // a Hermitian A comes from Hermitian element matrices
 
     ::Mat aux = seqaij(*neumann);
     IS is = nullptr;
-    DDM_PETSC_CALL(ISCreateGeneral(PETSC_COMM_SELF, std::ssize(global), global.data(), PETSC_COPY_VALUES, &is));
+    DDM_PETSC_CALL(ISCreateGeneral(PETSC_COMM_SELF, n, numbers.data(), PETSC_COPY_VALUES, &is));
     const auto ierr = PCHPDDMSetAuxiliaryMat(obj_.pc, is, aux, nullptr, nullptr);
     DDM_PETSC_CALL(ISDestroy(&is)); // the PC holds references
     DDM_PETSC_CALL(MatDestroy(&aux));
     DDM_PETSC_CALL(ierr);
     DDM_PETSC_CALL(PCHPDDMHasNeumannMat(obj_.pc, PETSC_TRUE));
 #endif
-  }
-
-  // The PETSc numbers of the indices we own and of `layers` layers of their neighbours in the MATAIJ, ascending.
-  // Collective.
-  std::vector<PetscInt> petsc_subdomain(PetscInt layers) const
-  {
-    PetscInt first = 0;
-    PetscInt last = 0;
-    DDM_PETSC_CALL(MatGetOwnershipRange(obj_.A, &first, &last));
-    IS is = nullptr;
-    DDM_PETSC_CALL(ISCreateStride(PETSC_COMM_SELF, last - first, first, 1, &is));
-    DDM_PETSC_CALL(MatIncreaseOverlap(obj_.A, 1, &is, layers));
-
-    PetscInt size = 0;
-    const PetscInt* indices = nullptr;
-    DDM_PETSC_CALL(ISGetLocalSize(is, &size));
-    DDM_PETSC_CALL(ISGetIndices(is, &indices));
-    std::vector<PetscInt> result(indices, indices + size);
-    DDM_PETSC_CALL(ISRestoreIndices(is, &indices));
-    DDM_PETSC_CALL(ISDestroy(&is));
-    std::ranges::sort(result);
-    return result;
   }
 
   // A new MATSEQAIJ with the entries of `A`

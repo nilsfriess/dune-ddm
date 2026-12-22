@@ -204,7 +204,6 @@ TestSuite test_hpddm(int overlap)
   config["mat_type"] = "aij";
   config["hpddm_overlap"] = std::to_string(overlap);
   config["petsc.pc_hpddm_levels_1_pc_type"] = "asm";
-  config["petsc.pc_hpddm_levels_1_pc_asm_overlap"] = std::to_string(overlap);
   config["petsc.pc_hpddm_levels_1_sub_pc_type"] = "lu";
   config["petsc.pc_hpddm_levels_1_eps_nev"] = "4";
   config["petsc.pc_hpddm_coarse_pc_type"] = "lu";
