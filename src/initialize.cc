@@ -4,6 +4,12 @@
 #include "ddm/impl/mat/istlmat.hh"
 #include "ddm/impl/multivec/istlmultivec.hh"
 #include "ddm/impl/prec/cholmod.hh"
+#include "ddm/impl/prec/coarse_correction.hh"
+#include "ddm/impl/prec/coarse_spaces/geneo.hh"
+#include "ddm/impl/prec/coarse_spaces/msgfem.hh"
+#include "ddm/impl/prec/coarse_spaces/nicolaides.hh"
+#include "ddm/impl/prec/coarse_spaces/ring.hh"
+#include "ddm/impl/prec/galerkin.hh"
 #include "ddm/impl/prec/ilu_istl.hh"
 #include "ddm/impl/prec/jacobiprec.hh"
 #include "ddm/impl/prec/noneprec.hh"
@@ -34,6 +40,19 @@ std::string& default_package()
 {
   static std::string package;
   return package;
+}
+
+// Registers a coarse space whose basis functions each belong to one local subdomain
+template <class T, class Build>
+void register_subdomain_coarse_space(std::string name, Build build)
+{
+  // Block j of the coarse space belongs to local subdomain j, so its matrix is A_subs[j]. A single local subdomain is the
+  // whole overlapping subdomain, and A_subs[0] is the matrix on the whole overlapping index set
+  register_coarse_space<T>(std::move(name), std::move(build),
+                           [](const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A, std::shared_ptr<CoarseSpace<T>> space) -> std::unique_ptr<Prec<T>> {
+                             Logger::get().set_stat("Coarse space/basis size", static_cast<double>(space->size()));
+                             return std::make_unique<CoarseCorrection<T>>(config, std::move(A), fine.A_subs, std::move(space));
+                           });
 }
 
 template <class T>
@@ -78,6 +97,15 @@ void register_all()
   });
   register_prec<T>("schwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<SchwarzPrec<T>>(config, std::move(A)); });
   register_prec<T>("tlschwarz", [](const Dune::ParameterTree& config, std::shared_ptr<const Mat<T>> A) { return std::make_shared<TwoLevelSchwarzPrec<T>>(config, std::move(A)); });
+
+  // Register coarse spaces
+  using Config = Dune::ParameterTree;
+  using MatPtr = std::shared_ptr<const Mat<T>>;
+  register_subdomain_coarse_space<T>("nicolaides", [](const Config&, const FineLevel<T>& fine, const MatPtr& A) { return nicolaides_coarse_space<T>(fine, *A); });
+  register_subdomain_coarse_space<T>("geneo", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return geneo_coarse_space<T>(config, fine, A); });
+  register_subdomain_coarse_space<T>("msgfem", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return msgfem_coarse_space<T>(config, fine, A); });
+  register_subdomain_coarse_space<T>("geneo_ring", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return ring_coarse_space<T>(config, fine, A, false); });
+  register_subdomain_coarse_space<T>("msgfem_ring", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return ring_coarse_space<T>(config, fine, A, true); });
 
   // Register coarse solvers
   register_coarse_solver<T>("rank0",

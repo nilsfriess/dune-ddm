@@ -74,7 +74,21 @@ public:
   /// As create(), but prefers the factory registered for `backend` over the one registered for any backend
   Result create_for_backend(std::string_view what, const Dune::ParameterTree& config, std::string_view default_type, std::optional<BackendId> backend, Args... args) const
   {
-    const auto type = config.get("type", std::string(default_type));
+    return create_type_for_backend(what, config.get("type", std::string(default_type)), config, backend, std::move(args)...);
+  }
+
+  /// As create(), but creates the type `type` instead of the one in `config`
+  Result create_type(std::string_view what, const std::string& type, const Dune::ParameterTree& config, Args... args) const
+  {
+    return create_type_for_backend(what, type, config, std::nullopt, std::move(args)...);
+  }
+
+private:
+  using ByBackend = std::map<std::optional<BackendId>, Factory>;
+
+  // Implements the create functions
+  Result create_type_for_backend(std::string_view what, const std::string& type, const Dune::ParameterTree& config, std::optional<BackendId> backend, Args... args) const
+  {
     const auto it = factories_.find(type);
     DDM_CHECK(it != factories_.end(), "{}: unknown type '{}', available types: {}", what, type, names());
 
@@ -87,9 +101,6 @@ public:
     DDM_CHECK(obj != nullptr, "{}: factory for type '{}' returned nullptr", what, type);
     return obj;
   }
-
-private:
-  using ByBackend = std::map<std::optional<BackendId>, Factory>;
 
   static std::string_view backend_name(std::optional<BackendId> backend)
   {

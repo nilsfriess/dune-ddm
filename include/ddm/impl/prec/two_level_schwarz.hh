@@ -1,12 +1,7 @@
 #pragma once
 
 #include "ddm/check.hh"
-#include "ddm/coarse_space.hh"
-#include "ddm/impl/prec/coarse_spaces/geneo.hh"
-#include "ddm/impl/prec/coarse_spaces/msgfem.hh"
-#include "ddm/impl/prec/coarse_spaces/nicolaides.hh"
-#include "ddm/impl/prec/coarse_spaces/ring.hh"
-#include "ddm/impl/prec/galerkin.hh"
+#include "ddm/impl/prec/coarse_correction.hh"
 #include "ddm/impl/prec/schwarz.hh"
 #include "ddm/logger.hh"
 #include "ddm/mat/mat.hh"
@@ -32,7 +27,8 @@ namespace ddm {
  *
  *  @config `type = tlschwarz`
  *  - `coarse_mode`:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
- *  - `coarse_space_type`: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides)
+ *  - `coarse_space_type`: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides), or one
+ *                         added with register_coarse_space()
  *  - `overlap`:           overlap of the fine level, takes precedence over fine.overlap
  *  - `pou`:               partition of unity of both levels, takes precedence over fine.pou
  *  - `fine`:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem
@@ -83,21 +79,7 @@ public:
                       .solvers = {}};
     if (needs_fine_solver) fine.solvers = schwarz_.get_subdomain_solvers();
 
-    logger.startEvent(logger.registerOrGetEvent("Two-level Schwarz", "coarse space"));
-    if (coarse_space_type == "nicolaides") coarse_space_ = nicolaides_coarse_space<T>(fine, *this->mat());
-    else if (coarse_space_type == "geneo") coarse_space_ = geneo_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
-    else if (coarse_space_type == "msgfem") coarse_space_ = msgfem_coarse_space<T>(config.sub("coarse_space"), fine, this->mat());
-    else if (coarse_space_type == "geneo_ring" || coarse_space_type == "msgfem_ring")
-      coarse_space_ = ring_coarse_space<T>(config.sub("coarse_space"), fine, this->mat(), coarse_space_type == "msgfem_ring");
-    else DDM_CHECK(false, "TwoLevelSchwarzPrec: unknown coarse space type {}", coarse_space_type);
-    logger.endEvent(logger.registerOrGetEvent("Two-level Schwarz", "coarse space"));
-    logger.set_stat("Coarse space/basis size", static_cast<double>(coarse_space_->size()));
-    logger.record_memory("after coarse space");
-    logger.phase_barrier(comm);
-
-    // Block j of the coarse space belongs to local subdomain j, so its matrix is A_subs[j]. A single local subdomain is
-    // the whole overlapping subdomain, and A_subs[0] is the matrix on the whole overlapping index set
-    coarse_correction_ = std::make_unique<CoarseCorrection<T>>(config.sub("coarse"), this->mat(), fine.A_subs, coarse_space_);
+    coarse_correction_ = create_coarse_correction<T>(coarse_space_type, config, fine, this->mat());
     logger.record_memory("after coarse correction");
     logger.phase_barrier(comm);
 
@@ -217,8 +199,7 @@ private:
   Logger::Event* setup_event_;
   bool deflated_;
   SchwarzPrec<T> schwarz_;
-  std::shared_ptr<CoarseSpace<T>> coarse_space_;
-  std::unique_ptr<CoarseCorrection<T>> coarse_correction_;
+  std::unique_ptr<Prec<T>> coarse_correction_;
 
   Vec<T> tmp_; ///< the coarse correction in apply()
   Vec<T> res_; ///< the residual of the fine-level correction in apply() (deflated only)
