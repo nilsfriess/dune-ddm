@@ -9,7 +9,7 @@
 //
 // kappa is 1e6 in 8 thin channels and 1 in all other parts of the domain. The channels go across the boundaries
 // between the subdomains. For this type of problem, the coarse space of the preconditioner is important. The option
-// -problem.coefficient selects anisotropic coefficients instead, see Parameters.
+// -problem.coefficient selects other coefficients instead, see Parameters.
 //
 // Set the preconditioner and the solver with options on the command line. This command uses the two-level Schwarz
 // preconditioner with the GenEO coarse space:
@@ -47,6 +47,7 @@
 #pragma GCC diagnostic pop
 #include <memory>
 #include <numbers>
+#include <random>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -72,6 +73,11 @@ using Grid = Dune::UGGrid<dim>;
 // - circular: the same with d the tangent of the circles around the centre of the domain (in 3D, around the axis through
 //   the centre in z): d = (-(y - 1/2), x - 1/2, 0) / r with r the distance from the centre. The diffusion is 1 along the
 //   circles and epsilon across them. Inside the inscribed circle, heat can only leave through the weak direction.
+// - inclusions: many small isolated squares (cubes in 3D) with kappa_max in a background with 1. The domain is cut into
+//   problem.tiles tiles per direction (default 32). Each tile has an inclusion with the probability
+//   problem.probability (default 1), of side problem.width (default 0.5) times that of the tile, at a random position.
+//   The distance to the sides of the tile is at least (1 - width) / 4 of its side, so inclusions do not touch if this
+//   is at least half an element. The random numbers depend on the tile and on problem.seed (default 1), not on the ranks.
 // PDELab evaluates the coefficient at the element centres, so it is constant on every element.
 template <class GV, class RF>
 class Parameters : public Dune::PDELab::ConvectionDiffusionModelProblem<GV, RF> {
@@ -84,29 +90,34 @@ public:
       , channels_(config.get("problem.channels", 8))
       , epsilon_(config.get("problem.epsilon", 1e-4))
       , angle_(config.get("problem.angle", 30.) * std::numbers::pi / 180)
+      , tiles_(config.get("problem.tiles", 32))
+      , width_(config.get("problem.width", 0.5))
+      , probability_(config.get("problem.probability", 1.))
+      , seed_(config.get("problem.seed", 1u))
   {
-    DDM_CHECK(coefficient_ == "channels" || coefficient_ == "anisotropic" || coefficient_ == "circular", "ex0: unknown problem.coefficient '{}', expected channels, anisotropic or circular",
-              coefficient_);
+    DDM_CHECK(coefficient_ == "channels" || coefficient_ == "anisotropic" || coefficient_ == "circular" || coefficient_ == "inclusions",
+              "ex0: unknown problem.coefficient '{}', expected channels, anisotropic, circular or inclusions", coefficient_);
   }
 
   /// Whether the coefficient is a tensor (anisotropic or circular)
   bool anisotropic() const
   {
-    return coefficient_ != "channels";
+    return coefficient_ == "anisotropic" || coefficient_ == "circular";
   }
 
-  /// The coefficient of the channels at `x` (1 for the anisotropic coefficients)
+  /// The coefficient of the channels or the inclusions at `x` (1 for the anisotropic coefficients)
   double kappa(const Dune::FieldVector<double, dim>& x) const
   {
     if (anisotropic()) return 1;
+    if (coefficient_ == "inclusions") return in_inclusion(x) ? kappa_max_ : 1;
     const double y = channels_ * x[1] - std::floor(channels_ * x[1]); // The position in the strip, from 0 to 1
     bool in_channel = 1. / 8 < x[0] && x[0] < 7. / 8 && 3. / 8 < y && y < 5. / 8;
     if constexpr (dim == 3) in_channel = in_channel && 3. / 8 < x[2] && x[2] < 5. / 8;
     return in_channel ? kappa_max_ : 1;
   }
 
-  /// The direction d of the anisotropic coefficients at `x`, a unit vector (zero for the channels and at the centre of
-  /// the circles)
+  /// The direction d of the anisotropic coefficients at `x`, a unit vector (zero for the other coefficients and at the
+  /// centre of the circles)
   Dune::FieldVector<double, dim> direction(const Dune::FieldVector<double, dim>& x) const
   {
     Dune::FieldVector<double, dim> d(0.);
@@ -153,11 +164,32 @@ public:
   }
 
 private:
+  bool in_inclusion(const Dune::FieldVector<double, dim>& x) const
+  {
+    std::vector<std::uint32_t> key{seed_};
+    for (int i = 0; i < dim; ++i) key.push_back(static_cast<std::uint32_t>(tiles_ * x[i]));
+    std::seed_seq seq(key.begin(), key.end());
+    std::minstd_rand rng(seq);
+    std::uniform_real_distribution<double> uniform(0, 1);
+    if (uniform(rng) >= probability_) return false;
+    const double margin = (1 - width_) / 4;
+    for (int i = 0; i < dim; ++i) {
+      const double start = margin + (1 - width_ - 2 * margin) * uniform(rng);
+      const double y = tiles_ * x[i] - std::floor(tiles_ * x[i]); // The position in the tile, from 0 to 1
+      if (y < start || y >= start + width_) return false;
+    }
+    return true;
+  }
+
   std::string coefficient_;
   double kappa_max_;
   int channels_;
   double epsilon_;
   double angle_; // in radians
+  int tiles_;
+  double width_;
+  double probability_;
+  std::uint32_t seed_;
 };
 
 void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
