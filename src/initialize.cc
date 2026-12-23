@@ -15,7 +15,9 @@
 #include "ddm/impl/prec/noneprec.hh"
 #include "ddm/impl/prec/pardiso.hh"
 #ifdef DUNE_DDM_HAVE_PETSC
+#include "ddm/impl/prec/coarse_correction_petsc.hh"
 #include "ddm/impl/prec/coarse_solver_petsc.hh"
+#include "ddm/impl/prec/coarse_spaces/agdsw.hh"
 #include "ddm/impl/prec/petsc.hh"
 #endif
 #include "ddm/impl/prec/schwarz.hh"
@@ -106,6 +108,14 @@ void register_all()
   register_subdomain_coarse_space<T>("msgfem", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return msgfem_coarse_space<T>(config, fine, A); });
   register_subdomain_coarse_space<T>("geneo_ring", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return ring_coarse_space<T>(config, fine, A, false); });
   register_subdomain_coarse_space<T>("msgfem_ring", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return ring_coarse_space<T>(config, fine, A, true); });
+#ifdef DUNE_DDM_HAVE_PETSC
+  if constexpr (std::is_same_v<T, PetscScalar> && std::is_same_v<T, PetscReal>)
+    register_coarse_space<T>(
+        "agdsw", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return agdsw_coarse_space<T>(config, fine, A); },
+        [](const Config& config, const FineLevel<T>&, const MatPtr& A, PetscCoarseSpace space) -> std::unique_ptr<Prec<T>> {
+          return std::make_unique<PetscCoarseCorrection<T>>(config, A, std::move(space));
+        });
+#endif
 
   // Register coarse solvers
   register_coarse_solver<T>("rank0",

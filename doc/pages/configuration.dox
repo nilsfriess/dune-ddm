@@ -56,7 +56,7 @@ The @ref config "configuration reference" lists the keys of every class.
 |                                 | `lanczos`   | LanczosEigensolver                                                             |
 
 The coarse space is not chosen by a `type` key but by `coarse_space_type` in the subtree of TwoLevelSchwarzPrec:
-`nicolaides`, `geneo`, `msgfem`, `geneo_ring` or `msgfem_ring`, see the topic @ref coarse_spaces.
+`nicolaides`, `geneo`, `msgfem`, `geneo_ring`, `msgfem_ring` or `agdsw`, see the topic @ref coarse_spaces.
 
 The solvers of subproblems (`fine.subdomain_solver`, `coarse.solver`, the shifted solves of the eigensolvers) are made
 with create_subproblem_solver(). Unlike the top-level `solver`, their type defaults to `direct` with the

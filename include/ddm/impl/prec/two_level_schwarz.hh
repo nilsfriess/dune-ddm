@@ -27,15 +27,15 @@ namespace ddm {
  *
  *  @config `type = tlschwarz`
  *  - `coarse_mode`:       additive | deflated (default deflated for msgfem and msgfem_ring, otherwise additive)
- *  - `coarse_space_type`: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring (default nicolaides), or one
- *                         added with register_coarse_space()
+ *  - `coarse_space_type`: nicolaides | geneo | msgfem | geneo_ring | msgfem_ring | agdsw (default nicolaides), or one
+ *                         added with register_coarse_space(). agdsw needs PETSc and a real `T = PetscScalar`
  *  - `overlap`:           overlap of the fine level, takes precedence over fine.overlap
  *  - `pou`:               partition of unity of both levels, takes precedence over fine.pou
  *  - `fine`:              config of the fine level (see SchwarzPrec), fine.variant defaults to restricted for msgfem
  *                         and msgfem_ring
- *  - `coarse`:            config of the coarse correction (see CoarseCorrection)
+ *  - `coarse`:            config of the coarse correction (see CoarseCorrection, PetscCoarseCorrection for agdsw)
  *  - `coarse_space`:      config of the coarse space (see geneo_coarse_space(), msgfem_coarse_space(),
- *                         ring_coarse_space())
+ *                         ring_coarse_space(), agdsw_coarse_space())
  *
  *  @ingroup precs
  */
