@@ -219,7 +219,7 @@ std::vector<T> solve_component_gevp(const Dune::ParameterTree& config,
   auto eigen_config = config.sub("eigensolver");
   if (!eigen_config.hasKey("nev_max")) eigen_config["nev_max"] = std::to_string(n);
   // The iterative eigensolvers need many more dofs than Lanczos vectors, since the rank of B is only n
-  if (n <= std::max(config.get("dense_max_size", 500), 4 * eigen_config.get<int>("ncv"))) return solve_component_gevp_dense<T>(eigen_config, *lhs, *rhs, e);
+  if (n <= std::max(config.get("dense_max_size", 250), 4 * eigen_config.get<int>("ncv"))) return solve_component_gevp_dense<T>(eigen_config, *lhs, *rhs, e);
 
   auto eigensolver = create_eigensolver<T>(eigen_config, lhs, rhs);
   eigensolver->solve();
@@ -343,7 +343,7 @@ std::unique_ptr<MultiVec<T>> extend_component_functions(const Dune::ParameterTre
  *                       default threshold is 0.1, and nev, the minimum number of functions per component, is 1.
  *                       nev_max defaults to the number of dofs of the component
  *  - `dense_max_size`:  components with at most this many dofs, or at most 4 ncv, use a dense eigensolver instead, with
- *                       the threshold, nev_max, shift, solver and prec of `eigensolver` (default 500)
+ *                       the threshold, nev_max, shift, solver and prec of `eigensolver` (default 250)
  *  - `neumann_mat`:     config of the Neumann matrices
  *  - `extension.solver`, `extension.prec`: config of the solver for A_II (see create_subproblem_solver())
  *
