@@ -125,9 +125,9 @@ dune_project()
 dune_enable_all_packages()
 
 if (dune-common_VERSION VERSION_GREATER_EQUAL 2.10)
-  dune_add_library(duneddm SOURCES src/initialize.cc src/blas_lapack.cc EXPORT_NAME DDM)
+  dune_add_library(duneddm SOURCES src/initialize.cc src/blas_lapack.cc src/petsc_interface.cc EXPORT_NAME DDM)
 else()
-  dune_add_library(duneddm SOURCES src/initialize.cc src/blas_lapack.cc EXPORT_NAME Dune::DDM)
+  dune_add_library(duneddm SOURCES src/initialize.cc src/blas_lapack.cc src/petsc_interface.cc EXPORT_NAME Dune::DDM)
 endif()
 
 find_package(MPI REQUIRED)
