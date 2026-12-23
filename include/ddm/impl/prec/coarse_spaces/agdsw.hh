@@ -265,69 +265,6 @@ std::unique_ptr<MultiVec<T>> extend_component_functions(const Dune::ParameterTre
   Phi->unpack_rows(*X, interior, 0);
   return Phi;
 }
-
-/** The prolongation, a MATAIJ whose rows are distributed by `numbering`. Every rank only sets the rows of the dofs it
- *  owns. Collective.
- *
- *  @param numbering       the global numbers of the fine dofs
- *  @param components      the interface components of this rank
- *  @param functions       their coarse functions
- *  @param interior        the interior dofs
- *  @param Phi             the coarse functions on the original index set, see extend_component_functions()
- *  @param n_own_functions the number of functions this rank owns
- */
-template <class T>
-PetscMatHandle assemble_prolongation(const PetscNumbering& numbering,
-                                     std::span<const InterfaceComponent> components,
-                                     std::span<const ComponentFunctions<T>> functions,
-                                     std::span<const Index> interior,
-                                     const MultiVec<T>& Phi,
-                                     PetscInt n_own_functions)
-{
-  // An interior row has entries in all columns of Phi, an interface row only in those of its component, and the row of a
-  // Dirichlet dof has none
-  struct Columns {
-    std::size_t first = 0;
-    std::size_t count = 0;
-  };
-  std::vector<PetscInt> cols; // column of Phi -> global number of the function
-  std::vector<Columns> row_cols(numbering.global().size());
-  for (std::size_t k = 0; k < components.size(); ++k) {
-    for (auto i : components[k].dofs) row_cols[i] = {cols.size(), static_cast<std::size_t>(functions[k].n)};
-    for (PetscInt j = 0; j < functions[k].n; ++j) cols.push_back(functions[k].first_col + j);
-  }
-  for (auto i : interior) row_cols[i] = {0, cols.size()};
-
-  PetscMatHandle P;
-  const auto n_owned = static_cast<PetscInt>(numbering.owned().size());
-  DDM_PETSC_CALL(MatCreate(numbering.mpi_comm(), P.ptr()));
-  DDM_PETSC_CALL(MatSetSizes(P, n_owned, n_own_functions, PETSC_DETERMINE, PETSC_DETERMINE));
-  DDM_PETSC_CALL(MatSetType(P, MATAIJ));
-  PetscInt first_own = 0;
-  PetscInt end_own = 0;
-  DDM_PETSC_CALL(MatGetOwnershipRangeColumn(P, &first_own, &end_own));
-  std::vector<PetscInt> d_nnz;
-  std::vector<PetscInt> o_nnz;
-  for (auto i : numbering.owned()) {
-    const auto row = std::span(cols).subspan(row_cols[i].first, row_cols[i].count);
-    d_nnz.push_back(static_cast<PetscInt>(std::ranges::count_if(row, [&](PetscInt c) { return first_own <= c && c < end_own; })));
-    o_nnz.push_back(static_cast<PetscInt>(row.size()) - d_nnz.back());
-  }
-  DDM_PETSC_CALL(MatXAIJSetPreallocation(P, 1, d_nnz.data(), o_nnz.data(), nullptr, nullptr));
-  DDM_PETSC_CALL(MatSetOption(P, MAT_NO_OFF_PROC_ENTRIES, PETSC_TRUE));
-
-  const auto phi = Phi.host_view(read);
-  std::vector<T> values;
-  for (auto i : numbering.owned()) {
-    const auto [first, count] = row_cols[i];
-    values.clear();
-    for (auto c = first; c < first + count; ++c) values.push_back(phi(i, static_cast<Index>(c)));
-    DDM_PETSC_CALL(MatSetValues(P, 1, &numbering.global()[i], static_cast<PetscInt>(count), cols.data() + first, values.data(), INSERT_VALUES));
-  }
-  DDM_PETSC_CALL(MatAssemblyBegin(P, MAT_FINAL_ASSEMBLY));
-  DDM_PETSC_CALL(MatAssemblyEnd(P, MAT_FINAL_ASSEMBLY));
-  return P;
-}
 } // namespace detail
 
 /** The coarse space of the adaptive GDSW method (AGDSW, Heinlein, Klawonn, Knepper, Rheinbach) with eigenproblems on
@@ -371,7 +308,7 @@ PetscMatHandle assemble_prolongation(const PetscNumbering& numbering,
  *  @ingroup coarse_spaces
  */
 template <class T>
-PetscCoarseSpace agdsw_coarse_space(const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A)
+PetscCoarseSpace<T> agdsw_coarse_space(const Dune::ParameterTree& config, const FineLevel<T>& fine, std::shared_ptr<const Mat<T>> A)
 {
   DDM_CHECK(!A->sequential(), "agdsw_coarse_space: needs a parallel matrix");
   const auto& comm = *A->communication();
@@ -400,7 +337,7 @@ PetscCoarseSpace agdsw_coarse_space(const Dune::ParameterTree& config, const Fin
 
   // The original indices are the first n ones of the overlapping index set
   const std::span original_dirichlet(dirichlet.begin(), std::ranges::lower_bound(dirichlet, n));
-  detail::PetscNumbering numbering(comm);
+  const detail::PetscNumbering numbering(comm);
   std::vector<detail::InterfaceComponent> components;
   {
     Logger::ScopedLog sl{logger.registerOrGetEvent("AGDSW", "interface")};
@@ -449,13 +386,15 @@ PetscCoarseSpace agdsw_coarse_space(const Dune::ParameterTree& config, const Fin
   for (Index i = 0; i < n; ++i)
     if (is_interior[i]) interior.push_back(i);
 
-  std::unique_ptr<MultiVec<T>> Phi;
-  {
-    Logger::ScopedLog sl{logger.registerOrGetEvent("AGDSW", "extension")};
-    Phi = detail::extend_component_functions<T>(config.sub("extension"), A->local(), components, functions, interior);
+  PetscCoarseSpace<T> space;
+  space.n_own = n_own_functions;
+  for (std::size_t k = 0; k < components.size(); ++k) {
+    for (PetscInt j = 0; j < functions[k].n; ++j) space.cols.push_back(functions[k].first_col + j);
+    // The extension makes A Phi vanish in the interiors, and Phi is zero in the Dirichlet dofs
+    space.rows.insert(space.rows.end(), components[k].dofs.begin(), components[k].dofs.end());
   }
-  Logger::ScopedLog sl{logger.registerOrGetEvent("AGDSW", "prolongation")};
-  auto P = detail::assemble_prolongation<T>(numbering, components, functions, interior, *Phi, n_own_functions);
-  return {std::move(numbering), std::move(P)};
+  Logger::ScopedLog sl{logger.registerOrGetEvent("AGDSW", "extension")};
+  space.basis = detail::extend_component_functions<T>(config.sub("extension"), A->local(), components, functions, interior);
+  return space;
 }
 } // namespace ddm

@@ -112,7 +112,7 @@ void register_all()
   if constexpr (std::is_same_v<T, PetscScalar> && std::is_same_v<T, PetscReal>)
     register_coarse_space<T>(
         "agdsw", [](const Config& config, const FineLevel<T>& fine, const MatPtr& A) { return agdsw_coarse_space<T>(config, fine, A); },
-        [](const Config& config, const FineLevel<T>&, const MatPtr& A, PetscCoarseSpace space) -> std::unique_ptr<Prec<T>> {
+        [](const Config& config, const FineLevel<T>&, const MatPtr& A, PetscCoarseSpace<T> space) -> std::unique_ptr<Prec<T>> {
           return std::make_unique<PetscCoarseCorrection<T>>(config, A, std::move(space));
         });
 #endif
