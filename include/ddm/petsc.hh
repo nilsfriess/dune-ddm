@@ -3,10 +3,12 @@
 // Helpers for using PETSc with dune-ddm. Only available if dune-ddm was built with PETSc (DUNE_DDM_HAVE_PETSC).
 
 #include "ddm/check.hh"
+#include "ddm/logger.hh"
 
 #include <dune/common/parametertree.hh>
 #include <format>
 #include <string_view>
+#include <utility>
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcast-qual"
@@ -25,6 +27,59 @@ inline void petsc_check(PetscErrorCode ierr, std::string_view call)
 /// Calls a PETSc function and throws if it returns an error
 /// @ingroup utilities
 #define DDM_PETSC_CALL(...) ::ddm::detail::petsc_check(__VA_ARGS__, #__VA_ARGS__)
+
+/** Owns a PETSc object and destroys it with `destroy`, e.g. `PetscHandle<::Mat, MatDestroy>`. It converts to the object,
+ *  so it can be passed to PETSc functions, and ptr() is for the functions that create or replace it.
+ *
+ *  An object that is still alive after PetscFinalize() is leaked, destroying it would crash.
+ *
+ *  @ingroup utilities
+ */
+template <class Object, PetscErrorCode (*destroy)(Object*)>
+class PetscHandle {
+public:
+  PetscHandle() = default;
+  PetscHandle(PetscHandle&& other) noexcept
+      : object_(std::exchange(other.object_, nullptr))
+  {
+  }
+  PetscHandle& operator=(PetscHandle&& other) noexcept
+  {
+    std::swap(object_, other.object_);
+    return *this;
+  }
+  PetscHandle(const PetscHandle&) = delete;
+  PetscHandle& operator=(const PetscHandle&) = delete;
+
+  ~PetscHandle()
+  {
+    PetscBool finalized = PETSC_TRUE;
+    if (!object_ || PetscFinalized(&finalized) != PETSC_SUCCESS || finalized) return;
+    // A destructor must not throw, so errors are only logged
+    if (const auto ierr = destroy(&object_); ierr != PETSC_SUCCESS) logger::error_all("petsc: destroying an object failed with error code {}", static_cast<int>(ierr));
+  }
+
+  /// The object, `nullptr` if there is none
+  operator Object() const
+  {
+    return object_;
+  }
+
+  /// Destroys the object, if there is one
+  void reset()
+  {
+    DDM_PETSC_CALL(destroy(&object_));
+  }
+
+  /// The address of the object, for the PETSc functions that create it
+  Object* ptr()
+  {
+    return &object_;
+  }
+
+private:
+  Object object_ = nullptr;
+};
 
 /** Adds every key `key` of `options` as the option `-<prefix><key>` to PETSc's global options database.
  *
