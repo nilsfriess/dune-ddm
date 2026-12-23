@@ -78,6 +78,12 @@ using Grid = Dune::UGGrid<dim>;
 //   problem.probability (default 1), of side problem.width (default 0.5) times that of the tile, at a random position.
 //   The distance to the sides of the tile is at least (1 - width) / 4 of its side, so inclusions do not touch if this
 //   is at least half an element. The random numbers depend on the tile and on problem.seed (default 1), not on the ranks.
+// - random: a lognormal random field, log10(kappa) = problem.sigma g (default 1.5) with a Gaussian field g of variance 1
+//   and an exponential covariance with the correlation lengths problem.correlation (default 0.3 0.03, in 3D 0.3 0.3 0.03).
+//   So kappa is rough and layered, similar to the SPE10 benchmark. In addition, there are problem.slabs (default 0) thin
+//   slabs with kappa_max of thickness problem.slab_thickness (default 1/128) and a length between 0.1 and 0.5, at random
+//   positions and with random directions (in 3D, they extend through the domain in z). The field and the slabs depend on
+//   problem.seed.
 // PDELab evaluates the coefficient at the element centres, so it is constant on every element.
 template <class GV, class RF>
 class Parameters : public Dune::PDELab::ConvectionDiffusionModelProblem<GV, RF> {
@@ -94,9 +100,12 @@ public:
       , width_(config.get("problem.width", 0.5))
       , probability_(config.get("problem.probability", 1.))
       , seed_(config.get("problem.seed", 1u))
+      , sigma_(config.get("problem.sigma", 1.5))
+      , slab_thickness_(config.get("problem.slab_thickness", 1. / 128))
   {
-    DDM_CHECK(coefficient_ == "channels" || coefficient_ == "anisotropic" || coefficient_ == "circular" || coefficient_ == "inclusions",
-              "ex0: unknown problem.coefficient '{}', expected channels, anisotropic, circular or inclusions", coefficient_);
+    DDM_CHECK(coefficient_ == "channels" || coefficient_ == "anisotropic" || coefficient_ == "circular" || coefficient_ == "inclusions" || coefficient_ == "random",
+              "ex0: unknown problem.coefficient '{}', expected channels, anisotropic, circular, inclusions or random", coefficient_);
+    if (coefficient_ == "random") make_random_field(config);
   }
 
   /// Whether the coefficient is a tensor (anisotropic or circular)
@@ -105,10 +114,11 @@ public:
     return coefficient_ == "anisotropic" || coefficient_ == "circular";
   }
 
-  /// The coefficient of the channels or the inclusions at `x` (1 for the anisotropic coefficients)
+  /// The coefficient of the channels, the inclusions or the random field at `x` (1 for the anisotropic coefficients)
   double kappa(const Dune::FieldVector<double, dim>& x) const
   {
     if (anisotropic()) return 1;
+    if (coefficient_ == "random") return random_kappa(x);
     if (coefficient_ == "inclusions") return in_inclusion(x) ? kappa_max_ : 1;
     const double y = channels_ * x[1] - std::floor(channels_ * x[1]); // The position in the strip, from 0 to 1
     bool in_channel = 1. / 8 < x[0] && x[0] < 7. / 8 && 3. / 8 < y && y < 5. / 8;
@@ -181,6 +191,57 @@ private:
     return true;
   }
 
+  // A cosine of the random field
+  struct Mode {
+    Dune::FieldVector<double, dim> k;
+    double phase;
+  };
+  // A slab in the plane of x[0] and x[1]
+  struct Slab {
+    std::array<double, 2> centre;
+    std::array<double, 2> direction;
+    double length;
+  };
+
+  // The random field is a sum of cosines whose wave vectors are distributed like the spectral density of the
+  // covariance. For the exponential covariance, this is a multivariate Cauchy distribution.
+  void make_random_field(const Dune::ParameterTree& config)
+  {
+    Dune::FieldVector<double, dim> correlation(0.3);
+    correlation[dim - 1] = 0.03;
+    correlation = config.get("problem.correlation", correlation);
+    std::mt19937 rng(seed_);
+    std::normal_distribution<double> normal;
+    std::uniform_real_distribution<double> uniform(0, 1);
+    modes_.resize(256);
+    for (auto& mode : modes_) {
+      const double scale = std::abs(normal(rng));
+      for (int i = 0; i < dim; ++i) mode.k[i] = normal(rng) / (scale * correlation[i]);
+      mode.phase = 2 * std::numbers::pi * uniform(rng);
+    }
+    slabs_.resize(config.get("problem.slabs", 0u));
+    for (auto& slab : slabs_) {
+      for (auto& c : slab.centre) c = uniform(rng);
+      const double angle = std::numbers::pi * uniform(rng);
+      slab.direction = {std::cos(angle), std::sin(angle)};
+      slab.length = 0.1 + 0.4 * uniform(rng);
+    }
+  }
+
+  double random_kappa(const Dune::FieldVector<double, dim>& x) const
+  {
+    for (const auto& slab : slabs_) {
+      const double dx = x[0] - slab.centre[0];
+      const double dy = x[1] - slab.centre[1];
+      const double along = dx * slab.direction[0] + dy * slab.direction[1];
+      const double across = dy * slab.direction[0] - dx * slab.direction[1];
+      if (std::abs(along) < slab.length / 2 && std::abs(across) < slab_thickness_ / 2) return kappa_max_;
+    }
+    double g = 0;
+    for (const auto& mode : modes_) g += std::cos(mode.k * x + mode.phase);
+    return std::pow(10., sigma_ * g * std::sqrt(2. / static_cast<double>(modes_.size())));
+  }
+
   std::string coefficient_;
   double kappa_max_;
   int channels_;
@@ -190,6 +251,10 @@ private:
   double width_;
   double probability_;
   std::uint32_t seed_;
+  double sigma_;
+  double slab_thickness_;
+  std::vector<Mode> modes_;
+  std::vector<Slab> slabs_;
 };
 
 void run(const Dune::ParameterTree& config, const Dune::MPIHelper& helper, std::unique_ptr<Grid>& grid)
