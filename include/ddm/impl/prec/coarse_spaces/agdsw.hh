@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -123,10 +124,49 @@ std::vector<T> solve_component_gevp_dense(const Dune::ParameterTree& config, con
   const Matrix v = eig.eigenvectors().rightCols(count).rowwise().reverse();
   return {v.data(), v.data() + v.size()};
 }
-/// The rank that solves the eigenproblem of a component. The sharing ranks take turns to spread the work.
-inline int component_owner(const InterfaceComponent& c)
+
+/** The ranks that solve the eigenproblems of `components`, one per component. Every component gets one of the ranks that
+ *  hold it. The largest components are assigned first, each to its rank with the least work so far. All ranks know all
+ *  components for this, and get the same result. Collective.
+ */
+inline std::vector<int> assign_components(const Communication& comm, std::span<const InterfaceComponent> components)
 {
-  return c.ranks[static_cast<std::size_t>(c.first_dof % std::ssize(c.ranks))];
+  // The first rank of every component sends its first dof, its number of dofs, its number of ranks, and its ranks
+  std::vector<PetscInt> mine;
+  for (const auto& c : components) {
+    if (c.ranks.front() != comm.rank()) continue;
+    mine.insert(mine.end(), {c.first_dof, static_cast<PetscInt>(c.dofs.size()), static_cast<PetscInt>(c.ranks.size())});
+    mine.insert(mine.end(), c.ranks.begin(), c.ranks.end());
+  }
+  const int n_mine = static_cast<int>(mine.size());
+  std::vector<int> counts(static_cast<std::size_t>(comm.size()));
+  MPI_Allgather(&n_mine, 1, MPI_INT, counts.data(), 1, MPI_INT, comm.mpi_comm());
+  std::vector<int> offsets(counts.size());
+  std::exclusive_scan(counts.begin(), counts.end(), offsets.begin(), 0);
+  std::vector<PetscInt> all(static_cast<std::size_t>(offsets.back() + counts.back()));
+  MPI_Allgatherv(mine.data(), n_mine, MPIU_INT, all.data(), counts.data(), offsets.data(), MPIU_INT, comm.mpi_comm());
+
+  struct Component {
+    PetscInt first_dof;
+    PetscInt n_dofs;
+    std::span<const PetscInt> ranks;
+  };
+  std::vector<Component> all_components;
+  for (std::size_t k = 0; k < all.size(); k += 3 + all_components.back().ranks.size())
+    all_components.push_back({all[k], all[k + 1], std::span<const PetscInt>(all).subspan(k + 3, static_cast<std::size_t>(all[k + 2]))});
+  std::ranges::sort(all_components, [](const auto& a, const auto& b) { return std::pair(-a.n_dofs, a.first_dof) < std::pair(-b.n_dofs, b.first_dof); });
+
+  std::vector<double> work(counts.size(), 0);
+  std::unordered_map<PetscInt, int> owner; // first dof -> rank
+  for (const auto& c : all_components) {
+    const auto rank = *std::ranges::min_element(c.ranks, {}, [&](PetscInt r) { return work[static_cast<std::size_t>(r)]; });
+    // The factorization of the slab and the solves both grow faster than linearly
+    work[static_cast<std::size_t>(rank)] += static_cast<double>(c.n_dofs) * static_cast<double>(c.n_dofs);
+    owner.emplace(c.first_dof, static_cast<int>(rank));
+  }
+  std::vector<int> result;
+  for (const auto& c : components) result.push_back(owner.at(c.first_dof));
+  return result;
 }
 
 /** Solves the eigenproblem of one interface component, see agdsw_coarse_space(). Returns the eigenvectors on its dofs,
@@ -192,14 +232,16 @@ std::vector<T> solve_component_gevp(const Dune::ParameterTree& config,
 
 /** Completes `functions` with those of the components that other ranks own. Both sides go through the components in the
  *  same order, so the messages need no information on the components. Collective.
+ *
+ *  @param owners the owner of every component, see assign_components()
  */
 template <class T>
-void exchange_component_functions(const Communication& comm, std::span<const InterfaceComponent> components, std::span<ComponentFunctions<T>> functions)
+void exchange_component_functions(const Communication& comm, std::span<const InterfaceComponent> components, std::span<const int> owners, std::span<ComponentFunctions<T>> functions)
 {
   std::map<int, std::vector<PetscInt>> columns_out;
   std::map<int, std::vector<T>> values_out;
   for (std::size_t k = 0; k < components.size(); ++k) {
-    if (component_owner(components[k]) != comm.rank()) continue;
+    if (owners[k] != comm.rank()) continue;
     const auto& f = functions[k];
     for (auto peer : components[k].ranks) {
       if (peer == comm.rank()) continue;
@@ -212,7 +254,7 @@ void exchange_component_functions(const Communication& comm, std::span<const Int
 
   std::map<int, std::pair<std::size_t, std::size_t>> next; // peer -> the next entry of its columns and of its values
   for (std::size_t k = 0; k < components.size(); ++k) {
-    const auto peer = component_owner(components[k]);
+    const auto peer = owners[k];
     if (peer == comm.rank()) continue;
     auto& f = functions[k];
     auto& [c, v] = next[peer];
@@ -286,9 +328,9 @@ std::unique_ptr<MultiVec<T>> extend_component_functions(const Dune::ParameterTre
  *
  *  A component of a single dof always gives one coarse function, without an eigenproblem.
  *
- *  One of the ranks that share a component solves its eigenproblem and sends the eigenvectors to the others. This rank
- *  has the elements of the slab in its overlapping subdomain. If `slab_layers` is larger than the overlap of the fine
- *  level, a larger overlapping subdomain is built for this.
+ *  One of the ranks that share a component solves its eigenproblem and sends the eigenvectors to the others (see
+ *  detail::assign_components()). This rank has the elements of the slab in its overlapping subdomain. If `slab_layers`
+ *  is larger than the overlap of the fine level, a larger overlapping subdomain is built for this.
  *
  *  If a symmetric matrix is attached to A (see Mat::get_symmetric_part()), the eigenproblems use it instead of A. The
  *  matrix of the eigenproblems must have been assembled with record_values.
@@ -339,9 +381,11 @@ PetscCoarseSpace<T> agdsw_coarse_space(const Dune::ParameterTree& config, const 
   const std::span original_dirichlet(dirichlet.begin(), std::ranges::lower_bound(dirichlet, n));
   const detail::PetscNumbering numbering(comm);
   std::vector<detail::InterfaceComponent> components;
+  std::vector<int> owners; // of the components
   {
     Logger::ScopedLog sl{logger.registerOrGetEvent("AGDSW", "interface")};
     components = detail::interface_components(numbering, graph, original_dirichlet);
+    owners = detail::assign_components(comm, components);
   }
 
   // Compute the functions of the components we own, and number them rank by rank
@@ -354,7 +398,7 @@ PetscCoarseSpace<T> agdsw_coarse_space(const Dune::ParameterTree& config, const 
     int n_eigenproblems = 0;
     for (std::size_t k = 0; k < components.size(); ++k) {
       const auto& dofs = components[k].dofs;
-      if (detail::component_owner(components[k]) != comm.rank()) continue;
+      if (owners[k] != comm.rank()) continue;
       auto& f = functions[k];
       if (dofs.size() == 1) f.values.assign(1, T{1});
       else {
@@ -374,7 +418,7 @@ PetscCoarseSpace<T> agdsw_coarse_space(const Dune::ParameterTree& config, const 
     MPI_Exscan(&n_own_functions, &offset, 1, MPIU_INT, MPI_SUM, comm.mpi_comm());
     if (comm.rank() == 0) offset = 0; // MPI_Exscan leaves the result on rank 0 undefined
     for (auto& f : functions) f.first_col += offset;
-    detail::exchange_component_functions<T>(comm, components, functions);
+    detail::exchange_component_functions<T>(comm, components, owners, functions);
   }
 
   // The interior dofs: all but the interface and the Dirichlet dofs
