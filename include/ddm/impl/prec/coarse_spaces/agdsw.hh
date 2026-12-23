@@ -384,7 +384,14 @@ PetscCoarseSpace<T> agdsw_coarse_space(const Dune::ParameterTree& config, const 
   std::vector<int> owners; // of the components
   {
     Logger::ScopedLog sl{logger.registerOrGetEvent("AGDSW", "interface")};
-    components = detail::interface_components(numbering, graph, original_dirichlet);
+    // The couplings between the original indices in the assembled matrix. The local matrix can miss some of them: with DG,
+    // only one of two neighbouring ranks assembles the faces between them.
+    Pattern original_graph(n, n);
+    for (Index i = 0; i < n; ++i)
+      for (auto j : A_ovlp->pattern().row(i))
+        if (j < n) original_graph.add(i, j);
+    original_graph.finalize();
+    components = detail::interface_components(numbering, original_graph, original_dirichlet);
     owners = detail::assign_components(comm, components);
   }
 

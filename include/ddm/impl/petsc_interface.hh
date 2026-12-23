@@ -26,7 +26,8 @@ struct InterfaceComponent {
  *  Collective.
  *
  *  @param numbering the global numbers of the local indices
- *  @param graph     the graph of the local indices, e.g. the pattern of the local matrix
+ *  @param graph     the graph of the local indices. It should contain all couplings between them in the assembled matrix,
+ *                   also those that only other ranks assemble
  *  @param dirichlet the local indices of the Dirichlet dofs, every rank that holds one must pass it
  *  @return the components of this rank, ordered by first_dof
  */
